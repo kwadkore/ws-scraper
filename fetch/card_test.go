@@ -129,6 +129,29 @@ func TestCardFromJapaneseAPIItemMultiSideClimax(t *testing.T) {
 	}
 }
 
+func TestCardFromJapaneseAPIItemCharacterWithoutSoulIcons(t *testing.T) {
+	item := japaneseCardItem{
+		CardNumber: "WTR/S85-098",
+		CardName:   "ピンチを救う 笹森 日佐人",
+		CardKind:   "2",
+		Level:      "2",
+		Cost:       "2",
+		Power:      "12000",
+		Soul:       "-",
+		Picture:    "w/wtr_s85/wtr_s85_098.png",
+		Rare:       "R",
+		Side:       "-2",
+	}
+
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "", nil)
+	if card.Type != CardTypeCharacter {
+		t.Fatalf("unexpected type: %q", card.Type)
+	}
+	if !equalIntPtr(card.Soul, intPtr(0)) {
+		t.Fatalf("Soul: got %v want 0", card.Soul)
+	}
+}
+
 func equalIntPtr(a, b *int) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil

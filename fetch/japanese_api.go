@@ -328,6 +328,7 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		// while characters are "2") while still listing soul icons.
 		Soul: soulFromIconString(item.Soul),
 	}
+	defaultCharacterSoul(&card)
 	if fullURL, err := joinPath(config.baseURL, japaneseCardImageBase+item.Picture); err == nil {
 		card.ImageURL = fullURL.String()
 	} else {

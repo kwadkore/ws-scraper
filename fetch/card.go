@@ -356,14 +356,20 @@ func extractDataEn(config siteConfig, mainHTML *goquery.Selection, log *slog.Log
 	}
 	card.Triggers = parseTriggerFields(info["trigger"])
 	card.Soul = parseNumericStat(info["soul"])
-	if card.Type == CardTypeCharacter && card.Soul == nil {
-		// All characters should have a soul value, so if it's not set (or set to -), set it to 0.
-		zero := 0
-		card.Soul = &zero
-	}
+	defaultCharacterSoul(&card)
 
 	applyExpansionMetadata(&card, extractExpansionMetadata(config, mainHTML))
 	return card
+}
+
+// defaultCharacterSoul sets a character's soul to 0 when the site printed none.
+// Every character has a soul value, and the sites show a soulless character
+// with no soul icons (or "-") rather than a 0.
+func defaultCharacterSoul(card *Card) {
+	if card.Type == CardTypeCharacter && card.Soul == nil {
+		zero := 0
+		card.Soul = &zero
+	}
 }
 
 func extractDataJp(config siteConfig, mainHTML *goquery.Selection, log *slog.Logger) Card {
@@ -508,6 +514,7 @@ func extractDataJp(config siteConfig, mainHTML *goquery.Selection, log *slog.Log
 	}
 	card.Triggers = parseTriggerFields(infos["trigger"])
 	card.Soul = parseNumericStat(infos["soul"])
+	defaultCharacterSoul(&card)
 
 	applyExpansionMetadata(&card, extractExpansionMetadata(config, mainHTML))
 	return card
