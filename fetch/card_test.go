@@ -129,6 +129,26 @@ func TestCardFromJapaneseAPIItemMultiSideClimax(t *testing.T) {
 	}
 }
 
+func TestCardFromJapaneseAPIItemNames(t *testing.T) {
+	item := japaneseCardItem{
+		CardNumber: "DG/S02-058",
+		// The card prints the struck-out part, so the name keeps it.
+		CardName:     "<s>キザな悪魔 バイアス</s> 中ボス",
+		CardKind:     "2",
+		Expansion:    10,
+		Side:         "-2",
+		ExpansionRel: &japaneseExpansionRel{Name: "かぐや様は告らせたい？<s>～天才たちの恋愛頭脳戦～</s>"},
+	}
+
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "fallback", nil)
+	if card.Name != "<s>キザな悪魔 バイアス</s> 中ボス" {
+		t.Fatalf("Name: got %q", card.Name)
+	}
+	if card.ExpansionName != "かぐや様は告らせたい？" {
+		t.Fatalf("ExpansionName: got %q", card.ExpansionName)
+	}
+}
+
 func TestCardFromJapaneseAPIItemCharacterWithoutSoulIcons(t *testing.T) {
 	item := japaneseCardItem{
 		CardNumber: "WTR/S85-098",

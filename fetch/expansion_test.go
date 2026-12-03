@@ -364,9 +364,10 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 		}
 		body := `{
   "items": [
-    {"card_number":"BD/W47-P11a","dist_way":"『月刊ブシロード』2017年4月号付録"}
+    {"card_number":"BD/W47-P11a","dist_way":"『月刊ブシロード』2017年4月号付録"},
+    {"card_number":"KMN/W53-P01","dist_way":"<a href=http://www.nelke.co.jp/stage/kemono-friends/>舞台「けものフレンズ」</a>来場特典"}
   ],
-  "total": 1,
+  "total": 2,
   "page": 1,
   "limit": 100,
   "success": true
@@ -391,5 +392,15 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 	}
 	if meta.SourceType != ExpansionSourceTypePromoListing {
 		t.Fatalf("unexpected SourceType: %q", meta.SourceType)
+	}
+
+	// Some listings link the product; the name keeps only the link's text.
+	linked := client.resolvePromoExpansionMetadata(context.Background(), Japanese, Card{
+		CardNumber:    "KMN/W53-P01",
+		ExpansionName: "PRカード【Wサイド】",
+		Release:       "W53",
+	})
+	if linked.DisplayName != "舞台「けものフレンズ」来場特典" {
+		t.Fatalf("unexpected linked DisplayName: %q", linked.DisplayName)
 	}
 }

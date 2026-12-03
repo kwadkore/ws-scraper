@@ -176,6 +176,33 @@ func TestRecentJapaneseExpansionValuesUsesFilterOptions(t *testing.T) {
 	}
 }
 
+func TestExpansionListJapaneseCleansNames(t *testing.T) {
+	client, err := NewClient(fastTestOptions()...)
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+	defer client.Close()
+
+	client.httpClient.Transport = clientRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/manage/CardListUser/filter-options" {
+			t.Fatalf("unexpected URL: %s", r.URL.String())
+		}
+		return newHTTPResponse(r, http.StatusOK, nil, `{
+			"expansions": [
+				{"id":394,"name":"かぐや様は告らせたい？<s>～天才たちの恋愛頭脳戦～</s>","category":"1","disp_flg":1}
+			]
+		}`), nil
+	})
+
+	got, err := client.ExpansionList(context.Background(), Config{Language: Japanese})
+	if err != nil {
+		t.Fatalf("ExpansionList failed: %v", err)
+	}
+	if got[394] != "かぐや様は告らせたい？" {
+		t.Fatalf("unexpected expansion name: %q", got[394])
+	}
+}
+
 func TestEnglishListingCardLinks_unclosedImgMidPage(t *testing.T) {
 	body, err := os.ReadFile("mockws-en/listing_unclosed_img_mid.html")
 	if err != nil {

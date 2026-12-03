@@ -259,6 +259,9 @@ func (c *Client) japaneseFilterOptions(ctx context.Context) (japaneseFilterOptio
 	if err := json.Unmarshal(resp.Body, &options); err != nil {
 		return japaneseFilterOptions{}, fmt.Errorf("parse japanese filter options json: %w", err)
 	}
+	for i := range options.Expansions {
+		options.Expansions[i].Name = cleanSiteName(options.Expansions[i].Name)
+	}
 
 	c.jpFilterMu.Lock()
 	defer c.jpFilterMu.Unlock()
@@ -299,8 +302,10 @@ func recentJapaneseExpansionValues(options japaneseFilterOptions) []url.Values {
 func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansionName string, logger *slog.Logger) Card {
 	cardNumber := sanitizeCardNumber(item.CardNumber)
 	setID, release, releasePackID, cardID := parseCardNumber(cardNumber, logger)
-	if item.ExpansionRel != nil && item.ExpansionRel.Name != "" {
-		expansionName = item.ExpansionRel.Name
+	if item.ExpansionRel != nil {
+		if name := cleanSiteName(item.ExpansionRel.Name); name != "" {
+			expansionName = name
+		}
 	}
 
 	card := Card{
@@ -364,7 +369,7 @@ func (c *Client) resolveJapaneseProductExpansionMetadata(ctx context.Context, ca
 		meta.Code = strings.TrimSpace(product.Slug)
 		meta.ProductURL = strings.TrimSpace(product.Link)
 		if meta.DisplayName == "" {
-			meta.DisplayName = cleanProductPageTitle(product.Title.Rendered)
+			meta.DisplayName = cleanProductPageTitle(cleanSiteName(product.Title.Rendered))
 		}
 	}
 	if meta.ProductURL != "" {
@@ -443,7 +448,7 @@ func (c *Client) findJapaneseProductPost(ctx context.Context, expansion japanese
 
 func japaneseProductMatchScore(product japaneseProductSearchEntry, expansionName string, targetCat int, hasTargetCat bool) int {
 	score := 0
-	title := cleanProductPageTitle(product.Title.Rendered)
+	title := cleanProductPageTitle(cleanSiteName(product.Title.Rendered))
 	if title == expansionName {
 		score += 10
 	}
@@ -664,7 +669,7 @@ func (c *Client) fetchJapanesePromoListingEntries(ctx context.Context) (map[stri
 			}
 			entries[cardNumber] = promoListingEntry{
 				CardNumber:  cardNumber,
-				DisplayName: normalizeSpace(item.DistWay),
+				DisplayName: cleanSiteName(item.DistWay),
 			}
 		}
 
