@@ -308,6 +308,11 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		}
 	}
 
+	// Card names can hold entities (&#9829;, &hearts;) and struck-out markup
+	// (<s>…</s>). Only the entities are decoded: the struck-out part is printed
+	// on the card, so the markup stays for consumers to render.
+	name := normalizeSpace(html.UnescapeString(item.CardName))
+
 	card := Card{
 		CardNumber:    cardNumber,
 		SetID:         setID,
@@ -318,7 +323,7 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		ID:            cardID,
 		Language:      language.Japanese.String(),
 		Type:          cardTypeFromJapaneseAPI(item.CardKind),
-		Name:          normalizeSpace(item.CardName),
+		Name:          name,
 		Level:         parseNumericStat(item.Level),
 		Cost:          parseNumericStat(item.Cost),
 		FlavorText:    cleanOptionalText(item.Flavor),

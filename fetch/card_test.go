@@ -147,6 +147,12 @@ func TestCardFromJapaneseAPIItemNames(t *testing.T) {
 	if card.ExpansionName != "かぐや様は告らせたい？" {
 		t.Fatalf("ExpansionName: got %q", card.ExpansionName)
 	}
+
+	item.CardName = "“もうそう&#9829;えくすぷれす”千石撫子&hearts;"
+	card = cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "fallback", nil)
+	if card.Name != "“もうそう♥えくすぷれす”千石撫子♥" {
+		t.Fatalf("Name with entities: got %q", card.Name)
+	}
 }
 
 func TestCardFromJapaneseAPIItemCharacterWithoutSoulIcons(t *testing.T) {
