@@ -60,7 +60,7 @@ type Card struct {
 	// ExpansionProductDisplayName is the product page title for normal releases or
 	// the specific promo group/distribution name from the promo listing.
 	ExpansionProductDisplayName string `json:"expansionProductDisplayName"`
-	// ExpansionProductURL is the product page URL when the card page links to one.
+	// ExpansionProductURL is the official product page URL when available.
 	ExpansionProductURL string `json:"expansionProductURL,omitempty"`
 	// ExpansionSourceType indicates whether the richer expansion metadata came from
 	// a linked product page or an official promo listing.

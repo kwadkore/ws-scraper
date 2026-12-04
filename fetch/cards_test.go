@@ -107,13 +107,18 @@ func TestCardsJapaneseUsesSearchJSONPagination(t *testing.T) {
 				"page_count": 2
 			}`), nil
 		case "/wp-json/wp/v2/products":
-			if got := r.URL.Query().Get("search"); got != "D.C. D.C.II" {
-				t.Fatalf("unexpected product search: %q", got)
+			if got := r.URL.Query().Get("page"); got == "1" {
+				return newHTTPResponse(r, http.StatusOK, http.Header{"X-Wp-Totalpages": {"2"}}, `[
+					{"slug":"dc-new","link":"https://ws-tcg.com/products/dc-new/","title":{"rendered":"ブースターパック D.C. D.C.II Vol.2"},"products_cat":[15]},
+					{"slug":"dc-extra","link":"https://ws-tcg.com/products/dc-extra/","title":{"rendered":"エクストラパック　D.C. D.C.II"},"products_cat":[17]}
+				]`), nil
+			} else if got != "2" {
+				t.Fatalf("unexpected product catalog page: %q", got)
 			}
 			return newHTTPResponse(r, http.StatusOK, nil, `[{
 				"slug": "bp-dc",
 				"link": "https://ws-tcg.com/products/bp-dc/",
-				"title": {"rendered": "D.C. D.C.II"},
+				"title": {"rendered": "ブースターパック　D.C. D.C.II"},
 				"products_cat": [15]
 			}]`), nil
 		case "/products/bp-dc/":
@@ -173,6 +178,91 @@ func TestRecentJapaneseExpansionValuesUsesFilterOptions(t *testing.T) {
 	}
 	if got[0].Get("expansion") != "4" || got[1].Get("expansion") != "2" {
 		t.Fatalf("unexpected expansion order: %v", got)
+	}
+}
+
+func testJapaneseProduct(category int, slug, title string) japaneseProductPost {
+	product := japaneseProductPost{Slug: slug, Link: "https://ws-tcg.com/products/" + slug + "/", ProductCats: []int{category}}
+	product.Title.Rendered = title
+	return product
+}
+
+// A card from a product's expansion stays a product page card when its product
+// can't be identified; only the product's slug and URL are unknown.
+func TestJapaneseProductResolverOmitsUnmatchedAndAmbiguousProducts(t *testing.T) {
+	catalog := japaneseProductCatalog{}
+	catalog.add(testJapaneseProduct(15, "ft_bp100q", "ブースターパック FAIRY TAIL 100年クエスト"))
+	catalog.add(testJapaneseProduct(17, "ft_eb", "エクストラブースター FAIRY TAIL"))
+	client := &Client{}
+	card := Card{ExpansionName: "FAIRY TAIL"}
+	unmatched := resolvedExpansion{DisplayName: "FAIRY TAIL", SourceType: ExpansionSourceTypeProductPage}
+	if got := client.resolveJapaneseProductExpansionMetadata(context.Background(), card, 15, catalog); got != unmatched {
+		t.Errorf("unexpected metadata without a matching booster: %+v", got)
+	}
+
+	catalog.add(testJapaneseProduct(15, "fairy_bp", "ブースターパック FAIRY TAIL"))
+	catalog.add(testJapaneseProduct(15, "other", "ブースターパック「FAIRY TAIL」"))
+	if got := client.resolveJapaneseProductExpansionMetadata(context.Background(), card, 15, catalog); got != unmatched {
+		t.Errorf("unexpected metadata for ambiguous products: %+v", got)
+	}
+}
+
+// Card list names and WordPress titles write the same product differently.
+// The cases are from the live site (December 2026).
+func TestJapaneseProductCatalogMatchesSiteTitles(t *testing.T) {
+	products := []japaneseProductPost{
+		testJapaneseProduct(15, "pxr_bp", "ブースターパック / PIXAR CHARACTERS"),
+		testJapaneseProduct(16, "pb_jsc", "プレミアムブースター / ジョジョの奇妙な冒険 スターダストクルセイダース"),
+		testJapaneseProduct(16, "pb_sw", "プレミアムブースター / STAR WARS"),
+		testJapaneseProduct(15, "starwars_bp", "ブースターパック STAR WARS"),
+		testJapaneseProduct(15, "sw_cb", "カムバックブースター / STAR WARS"),
+		testJapaneseProduct(14, "re-zero_td", "トライアルデッキ Re:ゼロから始める異世界生活"),
+		testJapaneseProduct(14, "re-zero_tdplus", "トライアルデッキ＋（プラス） Re:ゼロから始める異世界生活"),
+		testJapaneseProduct(14, "td_all_bq", "トライアルデッキ＋(プラス) アサルトリリィ BOUQUET"),
+		testJapaneseProduct(14, "bd_tdp", "トライアルデッキ Plus BanG Dream! [MyGO!!!!!]"),
+		testJapaneseProduct(18, "bd5th_id", "イントロデッキ バンドリ！ ガールズバンドパーティ！ 5th Anniversary"),
+		testJapaneseProduct(18, "mkfn-2", "ジョークブースター ミルキィホームズファンファンパーリーパック♪"),
+	}
+	catalog := japaneseProductCatalog{}
+	for _, product := range products {
+		catalog.add(product)
+	}
+	client, err := NewClient(fastTestOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	// Product pages aren't fetched; the catalog's title stands in.
+	client.httpClient.Transport = clientRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return newHTTPResponse(r, http.StatusNotFound, nil, ""), nil
+	})
+
+	for _, tt := range []struct {
+		expansion string
+		category  int
+		wantSlug  string
+	}{
+		// A separator follows the type.
+		{"PIXAR CHARACTERS", 15, "pxr_bp"},
+		{"プレミアムブースター ジョジョの奇妙な冒険 スターダストクルセイダース", 16, "pb_jsc"},
+		{"プレミアムブースター / STAR WARS", 16, "pb_sw"},
+		// A booster and its comeback booster share a title.
+		{"STAR WARS", 15, "starwars_bp"},
+		{"[CB] STAR WARS", 15, "sw_cb"},
+		// A trial deck and its trial deck+ share a title.
+		{"[TD+]Re:ゼロから始める異世界生活", 14, "re-zero_tdplus"},
+		// Any card list tag goes; a lone match needs no variant.
+		{"[TDR]アサルトリリィ BOUQUET", 14, "td_all_bq"},
+		{"[TDP]BanG Dream! [MyGO!!!!!]", 14, "bd_tdp"},
+		{"[ID]バンドリ！ ガールズバンドパーティ！ 5th Anniversary", 18, "bd5th_id"},
+		{"ミルキィホームズ ファンファンパーリーパック♪", 18, "mkfn-2"},
+	} {
+		t.Run(tt.expansion, func(t *testing.T) {
+			got := client.resolveJapaneseProductExpansionMetadata(context.Background(), Card{ExpansionName: tt.expansion}, tt.category, catalog)
+			if got.Code != tt.wantSlug || got.SourceType != ExpansionSourceTypeProductPage {
+				t.Fatalf("got %+v, want product %s", got, tt.wantSlug)
+			}
+		})
 	}
 }
 

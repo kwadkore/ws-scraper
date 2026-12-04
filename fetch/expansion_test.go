@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
 )
@@ -234,7 +235,7 @@ func TestResolveExpansionMetadataPrefersPromoListingOverProductPage(t *testing.T
 		ExpansionProductURL:         "https://en.ws-tcg.com/products/bp-rkn/",
 		ExpansionSourceType:         ExpansionSourceTypeProductPage,
 		Release:                     "BCS2526",
-	})
+	}, time.Time{})
 
 	if meta.DisplayName != "BCS 25/26 Participation PR Pack" {
 		t.Fatalf("unexpected DisplayName: %q", meta.DisplayName)
@@ -247,6 +248,87 @@ func TestResolveExpansionMetadataPrefersPromoListingOverProductPage(t *testing.T
 	}
 	if meta.SourceType != ExpansionSourceTypePromoListing {
 		t.Fatalf("unexpected SourceType: %q", meta.SourceType)
+	}
+}
+
+func TestResolveEnglishExpansionMetadataCorrectsSwappedProductLinks(t *testing.T) {
+	client, err := NewClient(fastTestOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	productPage := func(title, date string) string {
+		return `<div class="p-products__item-detail">
+			<p class="p-products__ttl">` + title + `</p>
+			<dl><dt>Release</dt><dd>` + date + `</dd></dl>
+		</div>`
+	}
+	archiveEntry := func(slug, title, date string) string {
+		return `<li class="c-product__item"><a href="/products/` + slug + `/">
+			<p class="c-product__ttl">` + title + `</p>
+			<p class="c-product_release-date">` + date + `</p>
+		</a></li>`
+	}
+	var requests2015 int
+	client.httpClient.Transport = clientRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.String() {
+		case englishPromoListingURL:
+			return newHTTPResponse(r, http.StatusOK, nil, "<body></body>"), nil
+		case "https://en.ws-tcg.com/products/eb-sao2/":
+			return newHTTPResponse(r, http.StatusOK, nil, productPage("Extra Booster Pack Sword Art Online Ⅱ", "April 10, 2015")), nil
+		case "https://en.ws-tcg.com/products/eb-sao2-2/":
+			return newHTTPResponse(r, http.StatusOK, nil, productPage("Extra Booster Pack Sword Art Online Ⅱ Vol.2", "May 27, 2016")), nil
+		case englishProductArchiveURL + "?release=2015":
+			requests2015++
+			return newHTTPResponse(r, http.StatusOK, nil, `<ul class="c-product__list">`+
+				archiveEntry("td-sao2", "Trial Deck Sword Art Online II", "April 10, 2015")+
+				archiveEntry("eb-sao2", "Extra Booster Pack Sword Art Online Ⅱ", "April 10, 2015")+"</ul>"), nil
+		case englishProductArchiveURL + "?release=2016":
+			return newHTTPResponse(r, http.StatusOK, nil, `<ul class="c-product__list">`+
+				archiveEntry("eb-sao2-2", "Extra Booster Pack Sword Art Online Ⅱ Vol.2", "May 27, 2016")+"</ul>"), nil
+		}
+		t.Fatalf("unexpected URL: %s", r.URL)
+		return nil, nil
+	})
+
+	for _, tt := range []struct {
+		number, title, date, linkedSlug, wantSlug, wantTitle string
+	}{
+		{"SAO/SE23-E09", "Sword Art Online II", "Apr. 10, 2015", "eb-sao2-2", "eb-sao2", "Extra Booster Pack Sword Art Online Ⅱ"},
+		{"SAO/SE26-E02", "Sword Art Online Ⅱ Vol.2", "May 27, 2016", "eb-sao2", "eb-sao2-2", "Extra Booster Pack Sword Art Online Ⅱ Vol.2"},
+		{"SAO/SE23-E10", "Sword Art Online II", "Apr. 10, 2015", "eb-sao2-2", "eb-sao2", "Extra Booster Pack Sword Art Online Ⅱ"},
+		// No archive product has the heading's date: the product is unknown, but
+		// the card is still from a product listing.
+		{"SAO/SE23-E11", "Sword Art Online II", "Apr. 11, 2015", "eb-sao2-2", "", "[EX] Sword Art Online II"},
+	} {
+		t.Run(tt.number, func(t *testing.T) {
+			card := Card{
+				CardNumber:          tt.number,
+				ExpansionName:       "[EX] " + tt.title,
+				ExpansionSlug:       tt.linkedSlug,
+				ExpansionProductURL: "https://en.ws-tcg.com/products/" + tt.linkedSlug + "/",
+			}
+			doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<div class="p-cards__cardset-item">
+				<p class="date">` + tt.date + `</p><p class="ttl">` + tt.title + `</p>
+			</div>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			date := englishCardSetReleaseDate(doc.Selection, card.ExpansionName)
+			got := client.resolveExpansionMetadata(context.Background(), English, card, date)
+			wantURL := ""
+			if tt.wantSlug != "" {
+				wantURL = "https://en.ws-tcg.com/products/" + tt.wantSlug + "/"
+			}
+			if got.Code != tt.wantSlug || got.ProductURL != wantURL || got.DisplayName != tt.wantTitle ||
+				got.SourceType != ExpansionSourceTypeProductPage {
+				t.Fatalf("unexpected expansion metadata: %+v", got)
+			}
+		})
+	}
+	if requests2015 != 1 {
+		t.Errorf("fetched the 2015 archive %d times, want 1", requests2015)
 	}
 }
 
@@ -402,5 +484,51 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 	})
 	if linked.DisplayName != "舞台「けものフレンズ」来場特典" {
 		t.Fatalf("unexpected linked DisplayName: %q", linked.DisplayName)
+	}
+}
+
+// A failed archive page leaves the card a product page card without a product,
+// and isn't requested again for the next card that needs it.
+func TestResolveEnglishExpansionMetadataArchiveFailure(t *testing.T) {
+	client, err := NewClient(fastTestOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	var archiveRequests int
+	client.httpClient.Transport = clientRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.String() {
+		case englishPromoListingURL:
+			return newHTTPResponse(r, http.StatusOK, nil, "<body></body>"), nil
+		case "https://en.ws-tcg.com/products/eb-sao2-2/":
+			return newHTTPResponse(r, http.StatusOK, nil, `<div class="p-products__item-detail">
+				<p class="p-products__ttl">Extra Booster Pack Sword Art Online Ⅱ Vol.2</p>
+				<dl><dt>Release</dt><dd>May 27, 2016</dd></dl>
+			</div>`), nil
+		case englishProductArchiveURL + "?release=2015":
+			archiveRequests++
+			return newHTTPResponse(r, http.StatusInternalServerError, nil, ""), nil
+		}
+		t.Fatalf("unexpected URL: %s", r.URL)
+		return nil, nil
+	})
+
+	for _, number := range []string{"SAO/SE23-E09", "SAO/SE23-E10"} {
+		card := Card{
+			CardNumber:          number,
+			ExpansionName:       "[EX] Sword Art Online II",
+			ExpansionSlug:       "eb-sao2-2",
+			ExpansionProductURL: "https://en.ws-tcg.com/products/eb-sao2-2/",
+		}
+		release := time.Date(2015, time.April, 10, 0, 0, 0, 0, time.UTC)
+		got := client.resolveExpansionMetadata(context.Background(), English, card, release)
+		want := resolvedExpansion{DisplayName: "[EX] Sword Art Online II", SourceType: ExpansionSourceTypeProductPage}
+		if got != want {
+			t.Fatalf("%s: got %+v, want %+v", number, got, want)
+		}
+	}
+	if archiveRequests != 1 {
+		t.Errorf("requested the failing archive %d times, want 1", archiveRequests)
 	}
 }

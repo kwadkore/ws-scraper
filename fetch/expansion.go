@@ -7,15 +7,19 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
-	englishPromoListingURL  = "https://en.ws-tcg.com/prcards/"
-	japanesePromoListingURL = "https://ws-tcg.com/cardlist/card_pr"
+	englishPromoListingURL   = "https://en.ws-tcg.com/prcards/"
+	englishProductArchiveURL = "https://en.ws-tcg.com/products/products-archive/"
+	japanesePromoListingURL  = "https://ws-tcg.com/cardlist/card_pr"
 )
 
 type resolvedExpansion struct {
@@ -23,6 +27,7 @@ type resolvedExpansion struct {
 	DisplayName string
 	ProductURL  string
 	SourceType  ExpansionSourceType
+	releaseDate time.Time
 }
 
 type promoListingEntry struct {
@@ -116,7 +121,7 @@ func (c *Client) resolvePromoExpansionMetadataEntry(ctx context.Context, lang Si
 	return meta, true
 }
 
-func (c *Client) resolveExpansionMetadata(ctx context.Context, lang SiteLanguage, card Card) resolvedExpansion {
+func (c *Client) resolveExpansionMetadata(ctx context.Context, lang SiteLanguage, card Card, cardSetReleaseDate time.Time) resolvedExpansion {
 	// Promo listings are authoritative for promo printings. Some promo card
 	// detail pages link to the underlying product page, even though the card
 	// belongs to the PR distribution listed on the official promo page.
@@ -124,10 +129,30 @@ func (c *Client) resolveExpansionMetadata(ctx context.Context, lang SiteLanguage
 	if promoMatch {
 		return promoMeta
 	}
-	if card.ExpansionProductURL != "" {
-		return c.resolveProductExpansionMetadata(ctx, card)
+	if card.ExpansionProductURL == "" {
+		return promoMeta
 	}
-	return promoMeta
+	meta := c.resolveProductExpansionMetadata(ctx, card)
+	if lang == English && !cardSetReleaseDate.IsZero() && !meta.releaseDate.IsZero() &&
+		!cardSetReleaseDate.Equal(meta.releaseDate) &&
+		englishProductTitleKey(card.ExpansionName) != englishProductTitleKey(meta.DisplayName) {
+		if product, ok := c.findEnglishArchiveProduct(ctx, card, cardSetReleaseDate); ok {
+			return product
+		}
+		return unmatchedProductExpansionMetadata(card)
+	}
+	return meta
+}
+
+// unmatchedProductExpansionMetadata is the metadata of a card listed under a
+// product's expansion whose product page couldn't be identified. The card
+// still comes from a product listing, so only the product's slug and URL are
+// unknown, and the expansion name stands in for the product title.
+func unmatchedProductExpansionMetadata(card Card) resolvedExpansion {
+	return resolvedExpansion{
+		DisplayName: card.ExpansionName,
+		SourceType:  ExpansionSourceTypeProductPage,
+	}
 }
 
 func (c *Client) resolveProductExpansionMetadata(ctx context.Context, card Card) resolvedExpansion {
@@ -198,11 +223,130 @@ func (c *Client) fetchProductExpansionMetadata(ctx context.Context, productURL s
 		return resolvedExpansion{}, err
 	}
 
-	return resolvedExpansion{
+	meta := resolvedExpansion{
 		DisplayName: parseProductDisplayName(productURL, doc),
 		ProductURL:  productURL,
 		SourceType:  ExpansionSourceTypeProductPage,
-	}, nil
+	}
+	if strings.HasPrefix(productURL, siteConfigs[English].baseURL) {
+		doc.Find(".p-products__item-detail dl").EachWithBreak(func(_ int, item *goquery.Selection) bool {
+			if normalizeSpace(item.Find("dt").Text()) != "Release" {
+				return true
+			}
+			meta.releaseDate = parseEnglishReleaseDate(item.Find("dd").Text())
+			return false
+		})
+	}
+	return meta, nil
+}
+
+func englishCardSetReleaseDate(page *goquery.Selection, expansionName string) time.Time {
+	title := englishProductTitleKey(expansionName)
+	if title == "" {
+		return time.Time{}
+	}
+	sets := page.Find(".p-cards__cardset-item").FilterFunction(func(_ int, set *goquery.Selection) bool {
+		return englishProductTitleKey(set.Find(".ttl").Text()) == title
+	})
+	if sets.Length() != 1 {
+		return time.Time{}
+	}
+	return parseEnglishReleaseDate(sets.Find(".date").Text())
+}
+
+// findEnglishArchiveProduct returns the product the archive lists with the
+// card's set title and release date, and whether exactly one matched.
+func (c *Client) findEnglishArchiveProduct(ctx context.Context, card Card, release time.Time) (resolvedExpansion, bool) {
+	// Card detail pages can link to another set's product. The set heading
+	// supplies the name and date independently of the product link.
+	products, err := c.englishArchiveProducts(ctx, release.Year())
+	if err != nil {
+		c.log().Warn("Could not load English product archive", "year", release.Year(), "error", err)
+		return resolvedExpansion{}, false
+	}
+	title := englishProductTitleKey(card.ExpansionName)
+	extra := strings.HasPrefix(productTitleText(card.ExpansionName), "[ex]")
+	var match resolvedExpansion
+	for _, product := range products {
+		if title == "" || !release.Equal(product.releaseDate) || title != englishProductTitleKey(product.DisplayName) {
+			continue
+		}
+		// The English card list uses [EX] for both extra and premium boosters.
+		// A regular booster or trial deck can share the same title and date.
+		productTitle := productTitleText(product.DisplayName)
+		if extra && (strings.HasPrefix(productTitle, "trial deck ") ||
+			strings.HasPrefix(productTitle, "trial deck+") ||
+			strings.HasPrefix(productTitle, "booster pack ")) {
+			continue
+		}
+		if match.ProductURL != "" && match.ProductURL != product.ProductURL {
+			return resolvedExpansion{}, false
+		}
+		match = product
+	}
+	return match, match.ProductURL != ""
+}
+
+// englishArchiveProducts returns the products the English archive lists for a
+// release year. A year whose archive page fails to load has no products for
+// the rest of the client's life, so a failing page isn't requested again for
+// every card that needs it.
+func (c *Client) englishArchiveProducts(ctx context.Context, year int) ([]resolvedExpansion, error) {
+	c.enProductsMu.Lock()
+	defer c.enProductsMu.Unlock()
+	if products, ok := c.enProducts[year]; ok {
+		return products, nil
+	}
+
+	doc, err := c.getDocument(ctx, englishProductArchiveURL+"?release="+strconv.Itoa(year), siteConfigs[English].cardListURL)
+	if err != nil {
+		c.enProducts[year] = nil
+		return nil, err
+	}
+	var products []resolvedExpansion
+	doc.Find(".c-product__list .c-product__item > a[href]").Each(func(_ int, item *goquery.Selection) {
+		productURL, err := joinPath(siteConfigs[English].baseURL, item.AttrOr("href", ""))
+		if err != nil || productURL.Host != "en.ws-tcg.com" || path.Dir(strings.TrimRight(productURL.Path, "/")) != "/products" {
+			return
+		}
+		products = append(products, resolvedExpansion{
+			Code:        path.Base(productURL.Path),
+			DisplayName: cleanProductPageTitle(item.Find(".c-product__ttl").Text()),
+			ProductURL:  productURL.String(),
+			SourceType:  ExpansionSourceTypeProductPage,
+			releaseDate: parseEnglishReleaseDate(item.Find(".c-product_release-date").Text()),
+		})
+	})
+	c.enProducts[year] = products
+	return products, nil
+}
+
+func productTitleText(raw string) string {
+	return strings.ToLower(normalizeSpace(norm.NFKC.String(raw)))
+}
+
+func englishProductTitleKey(raw string) string {
+	title := productTitleText(raw)
+	for _, prefix := range []string{
+		"[ex]", "extra booster pack ", "extra booster ", "premium booster pack ", "premium booster ",
+		"booster pack ", "trial deck+ ", "trial deck ",
+	} {
+		if name, found := strings.CutPrefix(title, prefix); found {
+			return strings.TrimSpace(name)
+		}
+	}
+	return title
+}
+
+func parseEnglishReleaseDate(raw string) time.Time {
+	// The card set headings abbreviate months and can include a trailing
+	// period. The product catalog spells the same months out.
+	month, dayYear, found := strings.Cut(normalizeSpace(raw), " ")
+	if !found || len(month) < 3 {
+		return time.Time{}
+	}
+	date, _ := time.Parse("Jan 2, 2006", month[:3]+" "+dayYear)
+	return date
 }
 
 func (c *Client) promoListingEntries(ctx context.Context, lang SiteLanguage) (map[string]promoListingEntry, error) {

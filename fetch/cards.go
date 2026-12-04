@@ -420,7 +420,8 @@ func extractWorker(ctx context.Context, client *Client, siteCfg siteConfig, getI
 			wgCardSel.Done()
 			continue
 		}
-		applyExpansionMetadata(&c, client.resolveExpansionMetadata(ctx, SiteLanguage(siteCfg.languageCode), c))
+		releaseDate := englishCardSetReleaseDate(page.sel, c.ExpansionName)
+		applyExpansionMetadata(&c, client.resolveExpansionMetadata(ctx, SiteLanguage(siteCfg.languageCode), c, releaseDate))
 
 		if getImages {
 			if img, err := getImageWithClient(ctx, client, c.ImageURL); err != nil {

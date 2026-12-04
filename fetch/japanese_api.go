@@ -71,7 +71,7 @@ type japaneseExpansion struct {
 	CategoryName string `json:"-"`
 }
 
-type japaneseProductSearchEntry struct {
+type japaneseProductPost struct {
 	Slug  string `json:"slug"`
 	Link  string `json:"link"`
 	Title struct {
@@ -160,6 +160,8 @@ func (c *Client) cardsStreamJapanese(ctx context.Context, cfg Config, urlValues 
 	// any later failure leaves the caller with a partial result. Those are
 	// collected and reported together as ErrIncomplete, like the EN scrape.
 	var errs []error
+	var products japaneseProductCatalog
+	productsLoaded := false
 	for taskIdx, taskValues := range tasks {
 		firstPage, err := c.fetchJapaneseCardSearch(ctx, taskValues, 1)
 		if err != nil {
@@ -194,12 +196,29 @@ func (c *Client) cardsStreamJapanese(ctx context.Context, cfg Config, urlValues 
 
 			found += len(page.Items)
 			for _, item := range page.Items {
+				productExpansionID := item.Expansion
+				if rel := item.ExpansionRel; rel != nil && rel.ID != 0 {
+					productExpansionID = rel.ID
+				}
+
 				expansion := expansions[item.Expansion]
 				card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, expansion, c.log())
 				if isJapanesePromoCard(card) {
-					applyExpansionMetadata(&card, c.resolveExpansionMetadata(ctx, Japanese, card))
+					applyExpansionMetadata(&card, c.resolvePromoExpansionMetadata(ctx, Japanese, card))
 				} else {
-					applyExpansionMetadata(&card, c.resolveJapaneseProductExpansionMetadata(ctx, card, expansion))
+					meta := unmatchedProductExpansionMetadata(card)
+					if category, ok := japaneseProductCategoryID(expansions[productExpansionID].Category); ok {
+						if !productsLoaded {
+							productsLoaded = true
+							var catalogErr error
+							products, catalogErr = c.japaneseProductCatalog(ctx)
+							if catalogErr != nil {
+								c.log().Warn("Could not load Japanese product catalog", "error", catalogErr)
+							}
+						}
+						meta = c.resolveJapaneseProductExpansionMetadata(ctx, card, category, products)
+					}
+					applyExpansionMetadata(&card, meta)
 				}
 				if cfg.GetImages {
 					if img, err := getImageWithClient(ctx, c, card.ImageURL); err != nil {
@@ -379,128 +398,170 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 	return card
 }
 
-func (c *Client) resolveJapaneseProductExpansionMetadata(ctx context.Context, card Card, expansion japaneseExpansion) resolvedExpansion {
-	if expansion.ID == 0 {
-		return resolvedExpansion{
-			Code:        card.ExpansionSlug,
-			DisplayName: card.ExpansionProductDisplayName,
-			ProductURL:  card.ExpansionProductURL,
-			SourceType:  card.ExpansionSourceType,
+type japaneseProductKey struct {
+	category int
+	title    string
+}
+
+// japaneseProductVariant tells apart products that share a category and title:
+// a trial deck and its trial deck+, or a booster and its comeback booster.
+type japaneseProductVariant int
+
+const (
+	japaneseProductStandard japaneseProductVariant = iota
+	japaneseProductPlus
+	japaneseProductComeback
+)
+
+type japaneseCatalogProduct struct {
+	post    japaneseProductPost
+	variant japaneseProductVariant
+}
+
+type japaneseProductCatalog map[japaneseProductKey][]japaneseCatalogProduct
+
+func (c *Client) resolveJapaneseProductExpansionMetadata(ctx context.Context, card Card, category int, catalog japaneseProductCatalog) resolvedExpansion {
+	// The card list and WordPress catalog have separate IDs. A full title and
+	// category identify a product only when the catalog has a single match.
+	// Some expansions aren't one product, such as the yearly trial deck
+	// roundups (2010年度トライアルデッキ【S】).
+	title, variant := japaneseProductTitleKey(card.ExpansionName)
+	matches := catalog[japaneseProductKey{category, title}]
+	if len(matches) > 1 {
+		var sameVariant []japaneseCatalogProduct
+		for _, match := range matches {
+			if match.variant == variant {
+				sameVariant = append(sameVariant, match)
+			}
 		}
+		matches = sameVariant
+	}
+	if len(matches) != 1 {
+		return unmatchedProductExpansionMetadata(card)
 	}
 
-	c.jpProductsMu.Lock()
-	if cached, ok := c.jpProducts[expansion.ID]; ok {
-		c.jpProductsMu.Unlock()
-		return cached
-	}
-	c.jpProductsMu.Unlock()
+	product := matches[0].post
+	card.ExpansionSlug = product.Slug
+	card.ExpansionProductURL = product.Link
+	card.ExpansionProductDisplayName = cleanProductPageTitle(cleanSiteName(product.Title.Rendered))
+	return c.resolveProductExpansionMetadata(ctx, card)
+}
 
-	meta := resolvedExpansion{
-		DisplayName: expansion.Name,
-		SourceType:  ExpansionSourceTypeProductPage,
-	}
-
-	product, ok := c.findJapaneseProductPost(ctx, expansion)
-	if ok {
-		meta.Code = strings.TrimSpace(product.Slug)
-		meta.ProductURL = strings.TrimSpace(product.Link)
-		if meta.DisplayName == "" {
-			meta.DisplayName = cleanProductPageTitle(cleanSiteName(product.Title.Rendered))
-		}
-	}
-	if meta.ProductURL != "" {
-		fetched := c.resolveProductExpansionMetadata(ctx, Card{
-			CardNumber:                  card.CardNumber,
-			Language:                    card.Language,
-			ExpansionSlug:               meta.Code,
-			ExpansionProductDisplayName: meta.DisplayName,
-			ExpansionProductURL:         meta.ProductURL,
-			ExpansionSourceType:         ExpansionSourceTypeProductPage,
-		})
-		if fetched.Code != "" {
-			meta.Code = fetched.Code
-		}
-		if fetched.DisplayName != "" {
-			meta.DisplayName = fetched.DisplayName
-		}
-		if fetched.ProductURL != "" {
-			meta.ProductURL = fetched.ProductURL
-		}
-		if fetched.SourceType != "" {
-			meta.SourceType = fetched.SourceType
-		}
-	}
-
+func (c *Client) japaneseProductCatalog(ctx context.Context) (japaneseProductCatalog, error) {
 	c.jpProductsMu.Lock()
 	defer c.jpProductsMu.Unlock()
-	if cached, ok := c.jpProducts[expansion.ID]; ok {
-		return cached
-	}
-	c.jpProducts[expansion.ID] = meta
-	return meta
-}
-
-func (c *Client) findJapaneseProductPost(ctx context.Context, expansion japaneseExpansion) (japaneseProductSearchEntry, bool) {
-	if strings.TrimSpace(expansion.Name) == "" {
-		return japaneseProductSearchEntry{}, false
+	if c.jpProducts != nil {
+		return c.jpProducts, nil
 	}
 
-	values := url.Values{
-		"search":  {expansion.Name},
-		"_fields": {"link,title,slug,products_cat"},
-	}
-	resp, err := c.request(ctx, requestOptions{
-		Method:  http.MethodGet,
-		URL:     japaneseProductsAPI + "?" + values.Encode(),
-		Referer: siteConfigs[Japanese].cardListURL,
-	})
-	if err != nil {
-		return japaneseProductSearchEntry{}, false
-	}
+	// The title search can rank a recent sequel above the original release.
+	// Index the paginated official catalog once per client so matching does
+	// not depend on relevance, search tokenization, or publication order.
+	catalog := make(japaneseProductCatalog)
+	const pageSize = 100
+	for page, pages := 1, 1; page <= pages; page++ {
+		values := url.Values{
+			"_fields":  {"link,title,slug,products_cat"},
+			"orderby":  {"id"},
+			"order":    {"asc"},
+			"per_page": {strconv.Itoa(pageSize)},
+			"page":     {strconv.Itoa(page)},
+		}
+		resp, err := c.request(ctx, requestOptions{
+			Method:  http.MethodGet,
+			URL:     japaneseProductsAPI + "?" + values.Encode(),
+			Referer: siteConfigs[Japanese].cardListURL,
+		})
+		if err != nil {
+			return nil, err
+		}
 
-	var products []japaneseProductSearchEntry
-	if err := json.Unmarshal(resp.Body, &products); err != nil {
-		return japaneseProductSearchEntry{}, false
-	}
-	if len(products) == 0 {
-		return japaneseProductSearchEntry{}, false
-	}
-
-	targetCat, hasTargetCat := japaneseProductCategoryID(expansion.Category)
-	best := products[0]
-	bestScore := japaneseProductMatchScore(best, expansion.Name, targetCat, hasTargetCat)
-	for _, product := range products[1:] {
-		score := japaneseProductMatchScore(product, expansion.Name, targetCat, hasTargetCat)
-		if score > bestScore {
-			best = product
-			bestScore = score
+		var products []japaneseProductPost
+		if err := json.Unmarshal(resp.Body, &products); err != nil {
+			return nil, fmt.Errorf("parse Japanese product catalog page %d: %w", page, err)
+		}
+		if page == 1 {
+			if total, err := strconv.Atoi(resp.Header.Get("X-WP-TotalPages")); err == nil && total > 0 {
+				pages = total
+			} else if len(products) == pageSize {
+				return nil, fmt.Errorf("Japanese product catalog is missing its page count")
+			}
+		}
+		for _, product := range products {
+			catalog.add(product)
 		}
 	}
-	if best.Link == "" {
-		return japaneseProductSearchEntry{}, false
-	}
-	return best, true
+	c.jpProducts = catalog
+	return catalog, nil
 }
 
-func japaneseProductMatchScore(product japaneseProductSearchEntry, expansionName string, targetCat int, hasTargetCat bool) int {
-	score := 0
-	title := cleanProductPageTitle(cleanSiteName(product.Title.Rendered))
-	if title == expansionName {
-		score += 10
+// add indexes a product under each of its categories by its title's key.
+func (catalog japaneseProductCatalog) add(product japaneseProductPost) {
+	title, variant := japaneseProductTitleKey(cleanProductPageTitle(cleanSiteName(product.Title.Rendered)))
+	if title == "" || product.Link == "" || product.Slug == "" {
+		return
 	}
-	if strings.Contains(title, expansionName) {
-		score += 5
+	for _, category := range product.ProductCats {
+		key := japaneseProductKey{category, title}
+		catalog[key] = append(catalog[key], japaneseCatalogProduct{product, variant})
 	}
-	if hasTargetCat {
-		for _, cat := range product.ProductCats {
-			if cat == targetCat {
-				score += 20
+}
+
+var japaneseProductTitleQuotes = strings.NewReplacer("「", "", "」", "", "『", "", "』", "", "’", "'", "‘", "'", "”", "\"", "“", "\"")
+
+// japaneseCardListTagPattern matches the product type tag card list expansion
+// names start with ("[TD+]", "[CB]", "[ID]").
+var japaneseCardListTagPattern = regexp.MustCompile(`^\[([^\]]*)\]`)
+
+// japaneseCardListTagVariants are the tags that name a variant. Any other tag
+// is dropped without one.
+var japaneseCardListTagVariants = map[string]japaneseProductVariant{
+	"cb":  japaneseProductComeback,
+	"td+": japaneseProductPlus,
+	"tdp": japaneseProductPlus,
+}
+
+// japaneseProductTypePrefixes are the product types WordPress titles start
+// with, longest first where one starts another. Older extras are labeled
+// エクストラパック.
+var japaneseProductTypePrefixes = []struct {
+	prefix  string
+	variant japaneseProductVariant
+}{
+	{"トライアルデッキ+(プラス)", japaneseProductPlus},
+	{"トライアルデッキ plus", japaneseProductPlus},
+	{"トライアルデッキ+", japaneseProductPlus},
+	{"トライアルデッキ", japaneseProductStandard},
+	{"エクストラブースター", japaneseProductStandard},
+	{"エクストラパック", japaneseProductStandard},
+	{"プレミアムブースター", japaneseProductStandard},
+	{"ブースターパック", japaneseProductStandard},
+	{"イントロデッキ", japaneseProductStandard},
+	{"ジョークブースター", japaneseProductStandard},
+	{"カムバックブースター", japaneseProductComeback},
+}
+
+// japaneseProductTitleKey returns the key a card list expansion name or a
+// WordPress product title is matched by: the title without its product type,
+// tag, or separator, with quotes and spaces removed. The variant is the one
+// the type or tag names.
+func japaneseProductTitleKey(raw string) (string, japaneseProductVariant) {
+	title := strings.TrimPrefix(productTitleText(raw), "ヴァイスシュヴァルツ ")
+	variant := japaneseProductStandard
+	if m := japaneseCardListTagPattern.FindStringSubmatch(title); m != nil {
+		title = title[len(m[0]):]
+		variant = japaneseCardListTagVariants[m[1]]
+	} else {
+		for _, p := range japaneseProductTypePrefixes {
+			if remainder, found := strings.CutPrefix(title, p.prefix); found {
+				title, variant = remainder, p.variant
 				break
 			}
 		}
 	}
-	return score
+	// Newer titles separate the type from the title: "ブースターパック / Disney100".
+	title = strings.TrimPrefix(strings.TrimSpace(title), "/")
+	return strings.Join(strings.Fields(japaneseProductTitleQuotes.Replace(title)), ""), variant
 }
 
 func japaneseProductCategoryID(category string) (int, bool) {
