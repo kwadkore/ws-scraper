@@ -32,7 +32,15 @@ var iconTokenRE = regexp.MustCompile(`\[\[([^.\]]+)(?:\.[^\]]+)?\]\]`)
 
 type japaneseFilterOptions struct {
 	Sides      []japaneseTitleInfo `json:"sides"`
+	Categories []japaneseCategory  `json:"categories"`
 	Expansions []japaneseExpansion `json:"expansions"`
+}
+
+// japaneseCategory is one product category of the card list's expansion
+// filter ("ブースターパック", "エクストラブースター", "PRカード", ...).
+type japaneseCategory struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
 }
 
 // japaneseTitleInfo is one title family from CardListUser/filter-options.
@@ -58,6 +66,9 @@ type japaneseExpansion struct {
 	NewestFlg  int    `json:"newest_flg"`
 	DispFlg    int    `json:"disp_flg"`
 	CreateDate string `json:"create_date"`
+	// CategoryName is the name of the category Category identifies, resolved
+	// from the filter options' categories; empty when it isn't listed.
+	CategoryName string `json:"-"`
 }
 
 type japaneseProductSearchEntry struct {
@@ -184,7 +195,7 @@ func (c *Client) cardsStreamJapanese(ctx context.Context, cfg Config, urlValues 
 			found += len(page.Items)
 			for _, item := range page.Items {
 				expansion := expansions[item.Expansion]
-				card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, expansion.Name, c.log())
+				card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, expansion, c.log())
 				if isJapanesePromoCard(card) {
 					applyExpansionMetadata(&card, c.resolveExpansionMetadata(ctx, Japanese, card))
 				} else {
@@ -259,9 +270,7 @@ func (c *Client) japaneseFilterOptions(ctx context.Context) (japaneseFilterOptio
 	if err := json.Unmarshal(resp.Body, &options); err != nil {
 		return japaneseFilterOptions{}, fmt.Errorf("parse japanese filter options json: %w", err)
 	}
-	for i := range options.Expansions {
-		options.Expansions[i].Name = cleanSiteName(options.Expansions[i].Name)
-	}
+	options.normalize()
 
 	c.jpFilterMu.Lock()
 	defer c.jpFilterMu.Unlock()
@@ -269,6 +278,19 @@ func (c *Client) japaneseFilterOptions(ctx context.Context) (japaneseFilterOptio
 		c.jpFilterOptions = &options
 	}
 	return *c.jpFilterOptions, nil
+}
+
+// normalize cleans the expansion and category names the site stores as HTML
+// and resolves each expansion's category name.
+func (o *japaneseFilterOptions) normalize() {
+	categoryNames := make(map[string]string, len(o.Categories))
+	for _, category := range o.Categories {
+		categoryNames[strconv.Itoa(category.ID)] = cleanSiteName(category.Name)
+	}
+	for i := range o.Expansions {
+		o.Expansions[i].Name = cleanSiteName(o.Expansions[i].Name)
+		o.Expansions[i].CategoryName = categoryNames[strings.TrimSpace(o.Expansions[i].Category)]
+	}
 }
 
 func (o japaneseFilterOptions) expansionMap() map[int]japaneseExpansion {
@@ -299,12 +321,21 @@ func recentJapaneseExpansionValues(options japaneseFilterOptions) []url.Values {
 	return out
 }
 
-func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansionName string, logger *slog.Logger) Card {
+// cardFromJapaneseAPIItem builds a card from a search result. expansion is the
+// filter list's entry for the expansion the card was found under; the card's
+// own expansion_rel, when the site sends one, takes precedence.
+func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion japaneseExpansion, logger *slog.Logger) Card {
 	cardNumber := sanitizeCardNumber(item.CardNumber)
 	setID, release, releasePackID, cardID := parseCardNumber(cardNumber, logger)
-	if item.ExpansionRel != nil {
-		if name := cleanSiteName(item.ExpansionRel.Name); name != "" {
+	expansionName, expansionCategory := expansion.Name, expansion.CategoryName
+	if rel := item.ExpansionRel; rel != nil {
+		if name := cleanSiteName(rel.Name); name != "" {
 			expansionName = name
+		}
+		// The filter entry's category only describes the card's expansion when
+		// the two are the same expansion.
+		if category := cleanSiteName(rel.CategoryName); category != "" || rel.ID != expansion.ID {
+			expansionCategory = category
 		}
 	}
 
@@ -314,25 +345,26 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 	name := normalizeSpace(html.UnescapeString(item.CardName))
 
 	card := Card{
-		CardNumber:    cardNumber,
-		SetID:         setID,
-		ExpansionName: expansionName,
-		Sides:         sidesFromJapaneseAPI(item.Side),
-		Release:       release,
-		ReleasePackID: releasePackID,
-		ID:            cardID,
-		Language:      language.Japanese.String(),
-		Type:          cardTypeFromJapaneseAPI(item.CardKind),
-		Name:          name,
-		Level:         parseNumericStat(item.Level),
-		Cost:          parseNumericStat(item.Cost),
-		FlavorText:    cleanOptionalText(item.Flavor),
-		Color:         colorFromIconString(item.Color),
-		Power:         parseNumericStat(item.Power),
-		Rarity:        normalizeSpace(item.Rare),
-		Text:          splitJapaneseAPIText(item.Text),
-		Triggers:      triggersFromIconString(item.CardTrigger, cardNumber),
-		Traits:        traitsFromJapaneseAPI(item.Feature1, item.Feature2, item.Feature3),
+		CardNumber:        cardNumber,
+		SetID:             setID,
+		ExpansionName:     expansionName,
+		ExpansionCategory: expansionCategory,
+		Sides:             sidesFromJapaneseAPI(item.Side),
+		Release:           release,
+		ReleasePackID:     releasePackID,
+		ID:                cardID,
+		Language:          language.Japanese.String(),
+		Type:              cardTypeFromJapaneseAPI(item.CardKind),
+		Name:              name,
+		Level:             parseNumericStat(item.Level),
+		Cost:              parseNumericStat(item.Cost),
+		FlavorText:        cleanOptionalText(item.Flavor),
+		Color:             colorFromIconString(item.Color),
+		Power:             parseNumericStat(item.Power),
+		Rarity:            normalizeSpace(item.Rare),
+		Text:              splitJapaneseAPIText(item.Text),
+		Triggers:          triggersFromIconString(item.CardTrigger, cardNumber),
+		Traits:            traitsFromJapaneseAPI(item.Feature1, item.Feature2, item.Feature3),
 		// Soul comes from the soul field, not from card kind. The site sometimes
 		// reports cards under an unknown card_kind (NIK/S135-P02S is "1",
 		// while characters are "2") while still listing soul icons.

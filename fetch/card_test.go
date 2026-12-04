@@ -38,7 +38,7 @@ func TestCardFromJapaneseAPIItem(t *testing.T) {
 		Side:        "-1",
 	}
 
-	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "D.C. D.C.II", nil)
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "D.C. D.C.II"}, nil)
 	want := Card{
 		CardNumber:    "DC/W01-002",
 		SetID:         "DC",
@@ -84,7 +84,7 @@ func TestCardFromJapaneseAPIItemUnknownKindStillParsesSoul(t *testing.T) {
 		Side:        "-2",
 	}
 
-	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "勝利の女神：NIKKE", nil)
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "勝利の女神：NIKKE"}, nil)
 	if card.Type != "" {
 		t.Fatalf("unexpected type: %q", card.Type)
 	}
@@ -114,7 +114,7 @@ func TestCardFromJapaneseAPIItemMultiSideClimax(t *testing.T) {
 		Side:        "-3",
 	}
 
-	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "電撃文庫", nil)
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "電撃文庫"}, nil)
 	if !equalSlice(card.Sides, []Side{SideWeiss, SideSchwarz}) {
 		t.Fatalf("unexpected sides: %v", card.Sides)
 	}
@@ -140,7 +140,7 @@ func TestCardFromJapaneseAPIItemNames(t *testing.T) {
 		ExpansionRel: &japaneseExpansionRel{Name: "かぐや様は告らせたい？<s>～天才たちの恋愛頭脳戦～</s>"},
 	}
 
-	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "fallback", nil)
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "fallback"}, nil)
 	if card.Name != "<s>キザな悪魔 バイアス</s> 中ボス" {
 		t.Fatalf("Name: got %q", card.Name)
 	}
@@ -149,9 +149,55 @@ func TestCardFromJapaneseAPIItemNames(t *testing.T) {
 	}
 
 	item.CardName = "“もうそう&#9829;えくすぷれす”千石撫子&hearts;"
-	card = cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "fallback", nil)
+	card = cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "fallback"}, nil)
 	if card.Name != "“もうそう♥えくすぷれす”千石撫子♥" {
 		t.Fatalf("Name with entities: got %q", card.Name)
+	}
+}
+
+func TestCardFromJapaneseAPIItemExpansionCategory(t *testing.T) {
+	// The site lists a title's booster and its extra booster under the same
+	// name; only the category tells them apart.
+	options := japaneseFilterOptions{
+		Categories: []japaneseCategory{{ID: 1, Name: "ブースターパック"}, {ID: 2, Name: "エクストラブースター"}},
+		Expansions: []japaneseExpansion{
+			{ID: 43, Name: "FAIRY TAIL", Category: "1"},
+			{ID: 68, Name: "FAIRY TAIL", Category: "2"},
+			{ID: 99, Name: "Unlisted", Category: "9"},
+		},
+	}
+	options.normalize()
+	expansions := options.expansionMap()
+
+	tests := []struct {
+		name string
+		item japaneseCardItem
+		exp  japaneseExpansion
+		want string
+	}{
+		{"booster", japaneseCardItem{CardNumber: "FT/S09-001", Expansion: 43}, expansions[43], "ブースターパック"},
+		{"extra booster", japaneseCardItem{CardNumber: "FT/SE10-01", Expansion: 68}, expansions[68], "エクストラブースター"},
+		{"unlisted category", japaneseCardItem{CardNumber: "X/S01-001", Expansion: 99}, expansions[99], ""},
+		{
+			"own expansion's category",
+			japaneseCardItem{CardNumber: "FT/SE10-01", Expansion: 43, ExpansionRel: &japaneseExpansionRel{ID: 68, Name: "FAIRY TAIL", CategoryName: "エクストラブースター"}},
+			expansions[43],
+			"エクストラブースター",
+		},
+		{
+			"another expansion without a category",
+			japaneseCardItem{CardNumber: "FT/SE10-01", Expansion: 43, ExpansionRel: &japaneseExpansionRel{ID: 68, Name: "FAIRY TAIL"}},
+			expansions[43],
+			"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			card := cardFromJapaneseAPIItem(siteConfigs[Japanese], tt.item, tt.exp, nil)
+			if card.ExpansionCategory != tt.want {
+				t.Fatalf("ExpansionCategory: got %q want %q", card.ExpansionCategory, tt.want)
+			}
+		})
 	}
 }
 
@@ -169,7 +215,7 @@ func TestCardFromJapaneseAPIItemCharacterWithoutSoulIcons(t *testing.T) {
 		Side:       "-2",
 	}
 
-	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, "", nil)
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: ""}, nil)
 	if card.Type != CardTypeCharacter {
 		t.Fatalf("unexpected type: %q", card.Type)
 	}

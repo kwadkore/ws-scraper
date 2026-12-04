@@ -46,6 +46,13 @@ type Card struct {
 	// ExpansionName is the normalized product/expansion title shown on card pages
 	// (eg. "Love Live! Vol.2"). This may differ from the product page title.
 	ExpansionName string `json:"expansionName"`
+	// ExpansionCategory is the product category the site files the card's
+	// expansion under in its card list filter (eg. "エクストラブースター" or
+	// "プレミアムブースター"). Two expansions can share a name in different
+	// categories, such as a title's booster and its extra booster, so the
+	// category is what tells them apart. Only the Japanese site has categories;
+	// it is empty for English cards.
+	ExpansionCategory string `json:"expansionCategory,omitempty"`
 	// ExpansionSlug is the official product slug for normal releases when available.
 	// Promo cards use a best-effort code from promo metadata, with ReleasePackID as
 	// a fallback when the listing doesn't expose one.
