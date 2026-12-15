@@ -199,6 +199,15 @@ SP (Special) cards with Unique Hot Stamps and ATR (Avatar Rare)</dd>
 	if requests.Load() != 1 {
 		t.Fatalf("expected product page to be fetched once, got %d", requests.Load())
 	}
+	wantDate := time.Date(2023, time.June, 16, 0, 0, 0, 0, time.UTC)
+	if !first.releaseDate.Equal(wantDate) {
+		t.Fatalf("unexpected release date: %v", first.releaseDate)
+	}
+	var card Card
+	applyExpansionMetadata(&card, first)
+	if card.ExpansionReleaseDate != "2023-06-16" || card.ReleaseDate != "" {
+		t.Fatalf("product date should be the expansion date, got release %q expansion %q", card.ReleaseDate, card.ExpansionReleaseDate)
+	}
 }
 
 func TestResolveExpansionMetadataPrefersPromoListingOverProductPage(t *testing.T) {
@@ -248,6 +257,15 @@ func TestResolveExpansionMetadataPrefersPromoListingOverProductPage(t *testing.T
 	}
 	if meta.SourceType != ExpansionSourceTypePromoListing {
 		t.Fatalf("unexpected SourceType: %q", meta.SourceType)
+	}
+	// "07 / 01 / 2025" is day/month/year, so 7 January.
+	if got, want := dateFromTime(meta.cardReleaseDate), Date("2025-01-07"); got != want || !meta.releaseDate.IsZero() {
+		t.Fatalf("promo date = %q (product %v), want %q", got, meta.releaseDate, want)
+	}
+	var card Card
+	applyExpansionMetadata(&card, meta)
+	if card.ReleaseDate != "2025-01-07" || card.ExpansionReleaseDate != "" {
+		t.Fatalf("promo date should be the card date, got release %q expansion %q", card.ReleaseDate, card.ExpansionReleaseDate)
 	}
 }
 
@@ -391,6 +409,9 @@ func TestResolvePromoExpansionMetadataEnglish(t *testing.T) {
 	if meta.SourceType != ExpansionSourceTypePromoListing {
 		t.Fatalf("unexpected SourceType: %q", meta.SourceType)
 	}
+	if dateFromTime(meta.cardReleaseDate) != "2022-01-01" {
+		t.Fatalf("unexpected card release date: %v", meta.cardReleaseDate)
+	}
 }
 
 func TestResolvePromoExpansionMetadataEnglishFallsBackFromEmptyCardFields(t *testing.T) {
@@ -446,8 +467,8 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 		}
 		body := `{
   "items": [
-    {"card_number":"BD/W47-P11a","dist_way":"『月刊ブシロード』2017年4月号付録"},
-    {"card_number":"KMN/W53-P01","dist_way":"<a href=http://www.nelke.co.jp/stage/kemono-friends/>舞台「けものフレンズ」</a>来場特典"}
+    {"card_number":"BD/W47-P11a","dist_way":"『月刊ブシロード』2017年4月号付録","display_date":"2017/4/1"},
+    {"card_number":"KMN/W53-P01","dist_way":"<a href=http://www.nelke.co.jp/stage/kemono-friends/>舞台「けものフレンズ」</a>来場特典","display_date":"2018/1/6"}
   ],
   "total": 2,
   "page": 1,
@@ -475,6 +496,9 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 	if meta.SourceType != ExpansionSourceTypePromoListing {
 		t.Fatalf("unexpected SourceType: %q", meta.SourceType)
 	}
+	if dateFromTime(meta.cardReleaseDate) != "2017-04-01" || !meta.releaseDate.IsZero() {
+		t.Fatalf("unexpected promo date: card %v product %v", meta.cardReleaseDate, meta.releaseDate)
+	}
 
 	// Some listings link the product; the name keeps only the link's text.
 	linked := client.resolvePromoExpansionMetadata(context.Background(), Japanese, Card{
@@ -485,10 +509,14 @@ func TestResolvePromoExpansionMetadataJapanese(t *testing.T) {
 	if linked.DisplayName != "舞台「けものフレンズ」来場特典" {
 		t.Fatalf("unexpected linked DisplayName: %q", linked.DisplayName)
 	}
+	if dateFromTime(linked.cardReleaseDate) != "2018-01-06" {
+		t.Fatalf("unexpected linked promo date: %v", linked.cardReleaseDate)
+	}
 }
 
-// A failed archive page leaves the card a product page card without a product,
-// and isn't requested again for the next card that needs it.
+// A failed archive page leaves the card a product page card without a product.
+// The date printed next to the expansion name is kept, and the failing archive
+// isn't requested again for the next card that needs it.
 func TestResolveEnglishExpansionMetadataArchiveFailure(t *testing.T) {
 	client, err := NewClient(fastTestOptions()...)
 	if err != nil {
@@ -523,7 +551,11 @@ func TestResolveEnglishExpansionMetadataArchiveFailure(t *testing.T) {
 		}
 		release := time.Date(2015, time.April, 10, 0, 0, 0, 0, time.UTC)
 		got := client.resolveExpansionMetadata(context.Background(), English, card, release)
-		want := resolvedExpansion{DisplayName: "[EX] Sword Art Online II", SourceType: ExpansionSourceTypeProductPage}
+		want := resolvedExpansion{
+			DisplayName: "[EX] Sword Art Online II",
+			SourceType:  ExpansionSourceTypeProductPage,
+			releaseDate: release,
+		}
 		if got != want {
 			t.Fatalf("%s: got %+v, want %+v", number, got, want)
 		}

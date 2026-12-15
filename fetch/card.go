@@ -65,6 +65,11 @@ type Card struct {
 	// ExpansionSourceType indicates whether the richer expansion metadata came from
 	// a linked product page or an official promo listing.
 	ExpansionSourceType ExpansionSourceType `json:"expansionSourceType"`
+	// ExpansionReleaseDate is the release date of the linked product. It
+	// describes that product, which may contain many cards, rather than the
+	// day this individual card was printed. Promo listings that date the card
+	// itself fill ReleaseDate instead.
+	ExpansionReleaseDate Date `json:"expansionReleaseDate,omitempty"`
 	// Sides contains the card's side ("W" for Weiss, "S" for Schwarz).
 	// Some cards are dual-sided (eg. Gso/WS02-124SP and Gso/WS02-E124SP).
 	Sides []Side `json:"sides,omitempty"`
@@ -87,6 +92,11 @@ type Card struct {
 	ID string `json:"id"`
 	// Language the card is printed in.
 	Language string `json:"language"`
+	// ReleaseDate is the date this printing was released, when the site lists
+	// one for the card itself. The English promo listing and the Japanese
+	// promo search both do. It is empty when the site only dates the product
+	// the card belongs to; that date is ExpansionReleaseDate.
+	ReleaseDate Date `json:"releaseDate,omitempty"`
 
 	// Type can be either "CH" for character, "EV" for event, or "CX" for climax.
 	Type CardType `json:"type"`

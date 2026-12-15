@@ -27,13 +27,19 @@ type resolvedExpansion struct {
 	DisplayName string
 	ProductURL  string
 	SourceType  ExpansionSourceType
+	// releaseDate is the linked product's release date.
 	releaseDate time.Time
+	// cardReleaseDate is this printing's own release date, from a promo
+	// listing. It is not the product's date.
+	cardReleaseDate time.Time
 }
 
 type promoListingEntry struct {
 	CardNumber  string
 	DisplayName string
 	Code        string
+	// ReleaseDate is the date the promo listing gives this card.
+	ReleaseDate time.Time
 }
 
 func applyExpansionMetadata(card *Card, meta resolvedExpansion) {
@@ -41,6 +47,12 @@ func applyExpansionMetadata(card *Card, meta resolvedExpansion) {
 	card.ExpansionProductDisplayName = meta.DisplayName
 	card.ExpansionProductURL = meta.ProductURL
 	card.ExpansionSourceType = meta.SourceType
+	if date := dateFromTime(meta.releaseDate); date != "" {
+		card.ExpansionReleaseDate = date
+	}
+	if date := dateFromTime(meta.cardReleaseDate); date != "" {
+		card.ReleaseDate = date
+	}
 }
 
 func extractExpansionMetadata(config siteConfig, mainHTML *goquery.Selection) resolvedExpansion {
@@ -118,6 +130,7 @@ func (c *Client) resolvePromoExpansionMetadataEntry(ctx context.Context, lang Si
 	if entry.Code != "" {
 		meta.Code = entry.Code
 	}
+	meta.cardReleaseDate = entry.ReleaseDate
 	return meta, true
 }
 
@@ -130,6 +143,7 @@ func (c *Client) resolveExpansionMetadata(ctx context.Context, lang SiteLanguage
 		return promoMeta
 	}
 	if card.ExpansionProductURL == "" {
+		promoMeta.releaseDate = cardSetReleaseDate
 		return promoMeta
 	}
 	meta := c.resolveProductExpansionMetadata(ctx, card)
@@ -139,7 +153,14 @@ func (c *Client) resolveExpansionMetadata(ctx context.Context, lang SiteLanguage
 		if product, ok := c.findEnglishArchiveProduct(ctx, card, cardSetReleaseDate); ok {
 			return product
 		}
-		return unmatchedProductExpansionMetadata(card)
+		// The linked product is a different release. The card page still
+		// prints this expansion's date next to its name.
+		unmatched := unmatchedProductExpansionMetadata(card)
+		unmatched.releaseDate = cardSetReleaseDate
+		return unmatched
+	}
+	if meta.releaseDate.IsZero() {
+		meta.releaseDate = cardSetReleaseDate
 	}
 	return meta
 }
@@ -228,7 +249,8 @@ func (c *Client) fetchProductExpansionMetadata(ctx context.Context, productURL s
 		ProductURL:  productURL,
 		SourceType:  ExpansionSourceTypeProductPage,
 	}
-	if strings.HasPrefix(productURL, siteConfigs[English].baseURL) {
+	switch {
+	case strings.HasPrefix(productURL, siteConfigs[English].baseURL):
 		doc.Find(".p-products__item-detail dl").EachWithBreak(func(_ int, item *goquery.Selection) bool {
 			if normalizeSpace(item.Find("dt").Text()) != "Release" {
 				return true
@@ -236,6 +258,8 @@ func (c *Client) fetchProductExpansionMetadata(ctx context.Context, productURL s
 			meta.releaseDate = parseEnglishReleaseDate(item.Find("dd").Text())
 			return false
 		})
+	case strings.HasPrefix(productURL, siteConfigs[Japanese].baseURL):
+		meta.releaseDate = japaneseDocumentReleaseDate(doc)
 	}
 	return meta, nil
 }
@@ -409,6 +433,7 @@ func parseEnglishPromoListing(doc *goquery.Document) map[string]promoListingEntr
 	return parsePromoListingTables(doc, map[string][]string{
 		"card":         {"card no."},
 		"display_name": {"distribution"},
+		"release_date": {"release date"},
 	})
 }
 
@@ -425,6 +450,7 @@ func parsePromoListingTables(doc *goquery.Document, headerMatchers map[string][]
 		headers := collectTableHeaders(table)
 		cardIdx := findHeaderIndex(headers, headerMatchers["card"]...)
 		displayNameIdx := findHeaderIndex(headers, headerMatchers["display_name"]...)
+		dateIdx := findHeaderIndex(headers, headerMatchers["release_date"]...)
 		if cardIdx == -1 || displayNameIdx == -1 {
 			return
 		}
@@ -438,10 +464,14 @@ func parsePromoListingTables(doc *goquery.Document, headerMatchers map[string][]
 			if cardNumber == "" {
 				return
 			}
-			entries[cardNumber] = promoListingEntry{
+			entry := promoListingEntry{
 				CardNumber:  cardNumber,
 				DisplayName: normalizeSpace(cells.Eq(displayNameIdx).Text()),
 			}
+			if dateIdx >= 0 && dateIdx < cells.Length() {
+				entry.ReleaseDate = parseEnglishPromoReleaseDate(cells.Eq(dateIdx))
+			}
+			entries[cardNumber] = entry
 		})
 	})
 	return entries

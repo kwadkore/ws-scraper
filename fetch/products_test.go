@@ -133,7 +133,7 @@ func TestExtractProductInfo(t *testing.T) {
 		t.Error("Got unexpected error: ", err)
 	}
 
-	if product.ReleaseDate != "2023/10/27" {
+	if product.ReleaseDate != "2023-10-27" {
 		t.Error("ReleaseDate not good. Found: ", product.ReleaseDate)
 	}
 
@@ -176,7 +176,7 @@ func TestExtractProductInfoRedesignedPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("extractProductInfo failed: %v", err)
 	}
-	if product.ReleaseDate != "2026年8月7日(金)" {
+	if product.ReleaseDate != "2026-08-07" {
 		t.Fatalf("unexpected ReleaseDate: %q", product.ReleaseDate)
 	}
 	if product.Title != "【推しの子】Vol.3" {

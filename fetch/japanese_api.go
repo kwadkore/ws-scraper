@@ -130,8 +130,9 @@ type japanesePRSearchResponse struct {
 }
 
 type japanesePRItem struct {
-	CardNumber string `json:"card_number"`
-	DistWay    string `json:"dist_way"`
+	CardNumber  string `json:"card_number"`
+	DistWay     string `json:"dist_way"`
+	DisplayDate string `json:"display_date"`
 }
 
 func (c *Client) cardsStreamJapanese(ctx context.Context, cfg Config, urlValues url.Values, cardCh chan<- Card) error {
@@ -768,6 +769,7 @@ func (c *Client) fetchJapanesePromoListingEntries(ctx context.Context) (map[stri
 			entries[cardNumber] = promoListingEntry{
 				CardNumber:  cardNumber,
 				DisplayName: cleanSiteName(item.DistWay),
+				ReleaseDate: parseJapaneseReleaseDate(item.DisplayDate),
 			}
 		}
 

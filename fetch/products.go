@@ -37,7 +37,9 @@ var titleAndWorkNumberRegexp = regexp.MustCompile(`.*/ .*：([\w,]+)`)
 
 // ProductInfo represents the extracted information from the HTML
 type ProductInfo struct {
-	ReleaseDate string
+	// ReleaseDate is the product's release date, normalized to YYYY-MM-DD.
+	// It is empty when the page doesn't print one that can be read.
+	ReleaseDate Date
 	Title       string
 	LicenceCode string
 	Image       string
@@ -58,12 +60,7 @@ func (c *Client) getDocument(ctx context.Context, rawURL string, referer string)
 
 func extractProductInfo(doc *goquery.Document) (ProductInfo, error) {
 	var setCode string
-	releaseDate := strings.Split(strings.TrimSpace(doc.Find(".release strong").Text()), "(")[0]
-	if releaseDate == "" {
-		releaseDate = normalizeSpace(doc.Find(".products__specLists dt").FilterFunction(func(i int, s *goquery.Selection) bool {
-			return normalizeSpace(s.Text()) == "発売日"
-		}).First().NextFiltered("dd").Text())
-	}
+	releaseDate := dateFromTime(japaneseDocumentReleaseDate(doc))
 	titleAndWorkNumber := strings.TrimSpace(doc.Find(".release").Text())
 	if titleAndWorkNumber == "" {
 		titleAndWorkNumber = normalizeSpace(doc.Find(".products__specs").Text())

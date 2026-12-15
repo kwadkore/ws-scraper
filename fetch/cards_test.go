@@ -125,6 +125,10 @@ func TestCardsJapaneseUsesSearchJSONPagination(t *testing.T) {
 			return newHTTPResponse(r, http.StatusOK, nil, `
 <div class="products__specs">
   <h1 class="products__articleName">ブースターパック D.C. D.C.II</h1>
+  <dl class="products__specLists">
+    <dt class="products__specItem--title">発売日</dt>
+    <dd class="products__specItem--detail">2008年2月14日（木）</dd>
+  </dl>
 </div>`), nil
 		default:
 			t.Fatalf("unexpected URL: %s", r.URL.String())
@@ -160,6 +164,9 @@ func TestCardsJapaneseUsesSearchJSONPagination(t *testing.T) {
 		}
 		if card.ExpansionSourceType != ExpansionSourceTypeProductPage {
 			t.Fatalf("unexpected ExpansionSourceType: %q", card.ExpansionSourceType)
+		}
+		if card.ExpansionReleaseDate != "2008-02-14" || card.ReleaseDate != "" {
+			t.Fatalf("unexpected dates: release %q expansion %q", card.ReleaseDate, card.ExpansionReleaseDate)
 		}
 	}
 }
