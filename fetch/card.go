@@ -272,13 +272,13 @@ func extractDataEn(config siteConfig, mainHTML *goquery.Selection, log *slog.Log
 		ddText := strings.TrimSpace(dd.Text())
 		switch dt {
 		case "Card Type":
-			switch ddText {
-			case "Event":
-				info["type"] = string(CardTypeEvent)
-			case "Character":
-				info["type"] = string(CardTypeCharacter)
-			case "Climax":
-				info["type"] = string(CardTypeClimax)
+			cardType, failure := cardTypeFromLabel(ddText)
+			if failure != "" {
+				log.With("cardnumber", cardNumber).Warn("Non-fatal card type parse failure", "failure", failure)
+				cardFailures = append(cardFailures, failure)
+			}
+			if cardType != "" {
+				info["type"] = string(cardType)
 			}
 		case "Color":
 			if u, ok := dd.Find("img").First().Attr("src"); ok {
@@ -379,6 +379,34 @@ func extractDataEn(config siteConfig, mainHTML *goquery.Selection, log *slog.Log
 	return card
 }
 
+// cardTypeFromLabel maps a site card-type label to a CardType. Event, Character,
+// and Climax are recognized in English and Japanese. Any other non-empty label
+// is a parse failure: the type stays empty and the message names the label the
+// site showed. A blank label is omitted rather than failed, because the site
+// sometimes leaves the field empty.
+func cardTypeFromLabel(label string) (CardType, string) {
+	switch strings.TrimSpace(label) {
+	case "Event", "イベント":
+		return CardTypeEvent, ""
+	case "Character", "キャラ":
+		return CardTypeCharacter, ""
+	case "Climax", "クライマックス":
+		return CardTypeClimax, ""
+	default:
+		return "", unknownCardTypeFailure(label)
+	}
+}
+
+// unknownCardTypeFailure reports a card type the site sent that is not one of
+// the three known kinds. A blank value is not a failure.
+func unknownCardTypeFailure(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	return fmt.Sprintf("unknown card type: %s", raw)
+}
+
 // defaultCharacterSoul sets a character's soul to 0 when the site printed none.
 // Every character has a soul value, and the sites show a soulless character
 // with no soul icons (or "-") rather than a 0.
@@ -435,15 +463,13 @@ func extractDataJp(config siteConfig, mainHTML *goquery.Selection, log *slog.Log
 			}
 			// Card type
 		case strings.HasPrefix(txt, "種類："):
-			cType := strings.TrimSpace(strings.TrimPrefix(txt, "種類："))
-
-			switch cType {
-			case "イベント":
-				infos["type"] = string(CardTypeEvent)
-			case "キャラ":
-				infos["type"] = string(CardTypeCharacter)
-			case "クライマックス":
-				infos["type"] = string(CardTypeClimax)
+			cardType, failure := cardTypeFromLabel(strings.TrimPrefix(txt, "種類："))
+			if failure != "" {
+				log.With("cardnumber", rawCardNumber).Warn("Non-fatal card type parse failure", "failure", failure)
+				cardFailures = append(cardFailures, failure)
+			}
+			if cardType != "" {
+				infos["type"] = string(cardType)
 			}
 			// Cost
 		case strings.HasPrefix(txt, "コスト："):

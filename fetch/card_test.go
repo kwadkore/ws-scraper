@@ -88,6 +88,9 @@ func TestCardFromJapaneseAPIItemUnknownKindStillParsesSoul(t *testing.T) {
 	if card.Type != "" {
 		t.Fatalf("unexpected type: %q", card.Type)
 	}
+	if want := []string{"unknown card type: 1"}; !slices.Equal(card.ParseFailures, want) {
+		t.Fatalf("ParseFailures: got %v want %v", card.ParseFailures, want)
+	}
 	if !equalIntPtr(card.Soul, intPtr(2)) {
 		t.Fatalf("Soul: got %v want 2", card.Soul)
 	}
@@ -96,6 +99,12 @@ func TestCardFromJapaneseAPIItemUnknownKindStillParsesSoul(t *testing.T) {
 	}
 	if !equalSlice(card.Triggers, []Trigger{TriggerSoul}) {
 		t.Fatalf("unexpected triggers: %v", card.Triggers)
+	}
+
+	item.CardKind = "  "
+	card = cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{Name: "勝利の女神：NIKKE"}, nil)
+	if card.Type != "" || len(card.ParseFailures) != 0 {
+		t.Fatalf("blank card_kind: type %q failures %v", card.Type, card.ParseFailures)
 	}
 }
 
@@ -1213,6 +1222,84 @@ func TestExtractData_en_triggerParseFailureIsNonFatal(t *testing.T) {
 	}
 
 	assertCardEquals(t, card, expectedCard)
+}
+
+func TestExtractData_en_unknownCardTypeIsParseFailure(t *testing.T) {
+	html := `
+<div class="p-cards__detail-wrapper">
+	<div class="p-cards__detail-wrapper-inner">
+		<div class="image"><img src="/wp/wp-content/images/cardimages/TST/TST_W01_004.png" alt="Unknown Type" decoding="async"></div>
+		<div class="p-cards__detail-textarea">
+			<p class="number">TST/W01-004</p>
+			<p class="ttl u-mt-14 u-mt-16-sp">Unknown Type</p>
+			<div class="p-cards__detail-type u-mt-22 u-mt-40-sp">
+				<dl><dt>Expansion</dt><dd>Type Test</dd></dl>
+				<dl><dt>Card Type</dt><dd>Climax Card</dd></dl>
+				<dl><dt>Rarity</dt><dd>C</dd></dl>
+				<dl><dt>Side</dt><dd><img src="/cardlist/partimages/w.gif" alt="" decoding="async"></dd></dl>
+				<dl><dt>Color</dt><dd><img src="/wp/wp-content/images/partimages/blue.gif"></dd></dl>
+			</div>
+			<div class="p-cards__detail-status u-mt-22 u-mt-40-sp">
+				<dl><dt>Level</dt><dd>0</dd></dl>
+				<dl><dt>Cost</dt><dd>0</dd></dl>
+				<dl><dt>Power</dt><dd>-</dd></dl>
+				<dl><dt>Trigger</dt><dd><img src="/wp/wp-content/images/partimages/soul.gif"></dd></dl>
+				<dl><dt>Soul</dt><dd>-</dd></dl>
+			</div>
+			<div class="p-cards__detail u-mt-22 u-mt-40-sp"><p>Climax effect.</p></div>
+		</div>
+	</div>
+</div>
+`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := extractData(siteConfigs[English], doc.Clone(), nil)
+	if card.Type != "" {
+		t.Fatalf("Type: got %q want empty", card.Type)
+	}
+	if want := []string{"unknown card type: Climax Card"}; !slices.Equal(card.ParseFailures, want) {
+		t.Fatalf("ParseFailures: got %v want %v", card.ParseFailures, want)
+	}
+	if !equalSlice(card.Triggers, []Trigger{TriggerSoul}) {
+		t.Fatalf("unexpected triggers: %v", card.Triggers)
+	}
+}
+
+func TestExtractData_jp_unknownCardTypeIsParseFailure(t *testing.T) {
+	html := `
+	<th><a href="/cardlist/?cardno=XX/W99-002&amp;l"><img src="https://s3-ap-northeast-1.amazonaws.com/static.ws-tcg.com/wordpress/wp-content/cardimages/x/x_test/x_test_002.gif" alt="不明な種類"></a></th>
+	<td>
+	<h4><a href="/cardlist/?cardno=XX/W99-002&amp;l"><span class="highlight_target">
+	不明な種類</span>(<span class="highlight_target">XX/W99-002</span>)</a> -「テスト」Vol.1<br></h4>
+	<span class="unit">
+	サイド：<img src="https://s3-ap-northeast-1.amazonaws.com/static.ws-tcg.com/wordpress/wp-content/cardimages/_partimages/w.gif"></span>
+	<span class="unit">種類：クライマックスカード</span>
+	<span class="unit">レベル：0</span><br>
+	<span class="unit">色：黄</span>
+	<span class="unit">パワー：-</span>
+	<span class="unit">ソウル：-</span>
+	<span class="unit">コスト：0</span><br>
+	<span class="unit">レアリティ：C</span>
+	<span class="unit">トリガー：－</span>
+	<span class="unit">特徴：<span class="highlight_target">-・-</span></span><br>
+	<span class="unit">フレーバー：-</span><br>
+	<br>
+	<span class="highlight_target">テスト</span>
+	</td>
+	`
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := extractData(siteConfigs[Japanese], doc.Clone(), nil)
+	if card.Type != "" {
+		t.Fatalf("Type: got %q want empty", card.Type)
+	}
+	if want := []string{"unknown card type: クライマックスカード"}; !slices.Equal(card.ParseFailures, want) {
+		t.Fatalf("ParseFailures: got %v want %v", card.ParseFailures, want)
+	}
 }
 
 func TestExtractDataEvent_en(t *testing.T) {

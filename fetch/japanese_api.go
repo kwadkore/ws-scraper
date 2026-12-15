@@ -364,6 +364,13 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 	// on the card, so the markup stays for consumers to render.
 	name := normalizeSpace(html.UnescapeString(item.CardName))
 
+	cardType, typeFailure := cardTypeFromJapaneseAPI(item.CardKind)
+	var parseFailures []string
+	if typeFailure != "" {
+		loggerOrDefault(logger).With("cardnumber", cardNumber).Warn("Non-fatal card type parse failure", "failure", typeFailure)
+		parseFailures = []string{typeFailure}
+	}
+
 	card := Card{
 		CardNumber:        cardNumber,
 		SetID:             setID,
@@ -374,7 +381,8 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		ReleasePackID:     releasePackID,
 		ID:                cardID,
 		Language:          language.Japanese.String(),
-		Type:              cardTypeFromJapaneseAPI(item.CardKind),
+		Type:              cardType,
+		ParseFailures:     parseFailures,
 		Name:              name,
 		Level:             parseNumericStat(item.Level),
 		Cost:              parseNumericStat(item.Cost),
@@ -602,16 +610,19 @@ func sidesFromJapaneseAPI(raw string) []Side {
 	}
 }
 
-func cardTypeFromJapaneseAPI(raw string) CardType {
+// cardTypeFromJapaneseAPI maps the search API's card_kind. Characters are "2",
+// events "3", and climaxes "4". Any other non-empty kind is a parse failure
+// (NIK/S135-P02S is "1") so the type stays empty and the failure is recorded.
+func cardTypeFromJapaneseAPI(raw string) (CardType, string) {
 	switch strings.TrimSpace(raw) {
 	case "2":
-		return CardTypeCharacter
+		return CardTypeCharacter, ""
 	case "3":
-		return CardTypeEvent
+		return CardTypeEvent, ""
 	case "4":
-		return CardTypeClimax
+		return CardTypeClimax, ""
 	default:
-		return ""
+		return "", unknownCardTypeFailure(raw)
 	}
 }
 
