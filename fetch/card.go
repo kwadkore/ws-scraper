@@ -179,6 +179,7 @@ var triggersMap = map[string]Trigger{
 	"chance":    TriggerChance,
 	"choice":    TriggerChoice,
 	"discovery": TriggerDiscovery,
+	"recovery":  TriggerRecovery,
 }
 
 var jpTextColorMap = map[string]CardColor{
@@ -667,6 +668,11 @@ func textIconToken(name string) (string, bool) {
 	return token, ok
 }
 
+// textPlaceholderReplacer fixes placeholders the site prints in rules text
+// where an icon belongs. The English site writes "HEAL@" for the recovery
+// trigger icon (e.g. PRS/S138-E057P).
+var textPlaceholderReplacer = strings.NewReplacer("HEAL@", "["+string(TriggerRecovery)+"]")
+
 // iconFileRE matches a well-formed icon path's file name, e.g. "soul.gif".
 var iconFileRE = regexp.MustCompile(`^([A-Za-z0-9_-]+)\.[A-Za-z0-9]+$`)
 
@@ -733,7 +739,7 @@ func extractAbilities(abilityNode *goquery.Selection) (ability []string, failure
 		if line == "" {
 			continue
 		}
-		ability = append(ability, html.UnescapeString(line))
+		ability = append(ability, textPlaceholderReplacer.Replace(html.UnescapeString(line)))
 	}
 	return ability, failures, err
 }

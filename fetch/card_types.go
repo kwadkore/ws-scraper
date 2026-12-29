@@ -47,6 +47,7 @@ const (
 	TriggerChoice    Trigger = "CHOICE"
 	TriggerDiscovery Trigger = "DISCOVERY"
 	TriggerChance    Trigger = "CHANCE"
+	TriggerRecovery  Trigger = "RECOVERY"
 )
 
 // ExpansionSourceType identifies where the enriched expansion metadata came from.

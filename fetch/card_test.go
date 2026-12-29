@@ -916,7 +916,7 @@ func TestExtractData_en_newTriggers(t *testing.T) {
 				<dl><dt>Level</dt><dd>-</dd></dl>
 				<dl><dt>Cost</dt><dd>-</dd></dl>
 				<dl><dt>Power</dt><dd>-</dd></dl>
-				<dl><dt>Trigger</dt><dd><img src="/wp/wp-content/images/partimages/discovery.gif"><img src="/wp/wp-content/images/partimages/chance.gif"></dd></dl>
+				<dl><dt>Trigger</dt><dd><img src="/wp/wp-content/images/partimages/discovery.gif"><img src="/wp/wp-content/images/partimages/chance.gif"><img src="/wp/wp-content/images/partimages/recovery.gif"></dd></dl>
 				<dl><dt>Soul</dt><dd>-</dd></dl>
 			</div>
 			<div class="p-cards__detail u-mt-22 u-mt-40-sp">
@@ -936,7 +936,7 @@ func TestExtractData_en_newTriggers(t *testing.T) {
 	}
 
 	card := extractData(siteConfigs[English], doc.Clone(), nil)
-	expectedTriggers := []Trigger{TriggerDiscovery, TriggerChance}
+	expectedTriggers := []Trigger{TriggerDiscovery, TriggerChance, TriggerRecovery}
 	if !equalSlice(card.Triggers, expectedTriggers) {
 		t.Errorf("got %v: expected %v", card.Triggers, expectedTriggers)
 	}
@@ -947,6 +947,31 @@ func TestExtractData_en_newTriggers(t *testing.T) {
 	}
 	if !equalSlice(card.Text, expectedAbility) {
 		t.Errorf("got %v: expected %v", card.Text, expectedAbility)
+	}
+}
+
+func TestExtractData_en_healPlaceholderBecomesRecoveryToken(t *testing.T) {
+	html := `
+<div class="p-cards__detail-wrapper">
+	<p class="number">TST/W01-003</p>
+	<div class="p-cards__detail">
+		<p>【CONT】 All of your characters get +1 soul.(HEAL@: First)<br>HEAL@ and HEAL@</p>
+	</div>
+</div>
+`
+
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	card := extractData(siteConfigs[English], doc.Selection, nil)
+	expectedAbility := []string{
+		"【CONT】 All of your characters get +1 soul.([RECOVERY]: First)",
+		"[RECOVERY] and [RECOVERY]",
+	}
+	if !equalSlice(card.Text, expectedAbility) {
+		t.Errorf("got %q: expected %q", card.Text, expectedAbility)
 	}
 }
 
@@ -1018,7 +1043,7 @@ func TestExtractData_jp_newTriggers(t *testing.T) {
 <span class="unit">ソウル：-</span>
 <span class="unit">コスト：-</span><br>
 <span class="unit">レアリティ：CX</span>
-<span class="unit">トリガー：<img src="/wordpress/wp-content/images/cardlist/_partimages/discovery.gif"><img src="/wordpress/wp-content/images/cardlist/_partimages/chance.gif"></span>
+<span class="unit">トリガー：<img src="/wordpress/wp-content/images/cardlist/_partimages/discovery.gif"><img src="/wordpress/wp-content/images/cardlist/_partimages/chance.gif"><img src="/wordpress/wp-content/images/cardlist/_partimages/recovery.gif"></span>
 <span class="unit">特徴：<span>-</span></span><br>
 <span class="unit">フレーバー：-</span><br>
 <br>
@@ -1033,7 +1058,7 @@ func TestExtractData_jp_newTriggers(t *testing.T) {
 	}
 
 	card := extractData(siteConfigs[Japanese], doc.Clone(), nil)
-	expectedTriggers := []Trigger{TriggerDiscovery, TriggerChance}
+	expectedTriggers := []Trigger{TriggerDiscovery, TriggerChance, TriggerRecovery}
 	if !equalSlice(card.Triggers, expectedTriggers) {
 		t.Errorf("got %v: expected %v", card.Triggers, expectedTriggers)
 	}
