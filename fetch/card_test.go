@@ -975,6 +975,58 @@ func TestExtractData_en_healPlaceholderBecomesRecoveryToken(t *testing.T) {
 	}
 }
 
+func TestCardFromJapaneseAPIItemTextIconsBecomeTokens(t *testing.T) {
+	item := japaneseCardItem{
+		CardNumber: "TST/W01-004",
+		CardKind:   "4",
+		Text:       "【永】（[[recovery.gif]]：テスト）<br>[[salvage.gif]][[soul.gif]]<br />[[mystery.gif]] [[注]]",
+	}
+
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{}, nil)
+
+	expectedAbility := []string{
+		"【永】（[RECOVERY]：テスト）",
+		"[COMEBACK][SOUL]",
+		"[mystery] [[注]]",
+	}
+	if !equalSlice(card.Text, expectedAbility) {
+		t.Errorf("got %q: expected %q", card.Text, expectedAbility)
+	}
+	expectedFailures := []string{"unknown text icon: mystery.gif"}
+	if !equalSlice(card.ParseFailures, expectedFailures) {
+		t.Errorf("got %q: expected %q", card.ParseFailures, expectedFailures)
+	}
+}
+
+func TestExtractData_en_textIconTagsBecomeTokens(t *testing.T) {
+	html := `
+<div class="p-cards__detail-wrapper">
+	<p class="number">TST/W01-005</p>
+	<div class="p-cards__detail">
+		<p>Search for a climax with [[shot.gif]] in its trigger icon.<br>[[return.gif]][[mystery.gif]] [[note]]</p>
+	</div>
+</div>
+`
+
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	card := extractData(siteConfigs[English], doc.Selection, nil)
+	expectedAbility := []string{
+		"Search for a climax with [SHOT] in its trigger icon.",
+		"[RETURN][mystery] [[note]]",
+	}
+	if !equalSlice(card.Text, expectedAbility) {
+		t.Errorf("got %q: expected %q", card.Text, expectedAbility)
+	}
+	expectedFailures := []string{"unknown text icon: mystery.gif"}
+	if !equalSlice(card.ParseFailures, expectedFailures) {
+		t.Errorf("got %q: expected %q", card.ParseFailures, expectedFailures)
+	}
+}
+
 func TestExtractData_en_comebackTrigger(t *testing.T) {
 	html := `
 <div class="p-cards__detail-wrapper">

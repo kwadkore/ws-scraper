@@ -676,6 +676,27 @@ var textPlaceholderReplacer = strings.NewReplacer("HEAL@", "["+string(TriggerRec
 // iconFileRE matches a well-formed icon path's file name, e.g. "soul.gif".
 var iconFileRE = regexp.MustCompile(`^([A-Za-z0-9_-]+)\.[A-Za-z0-9]+$`)
 
+// textIconTagRE matches an icon written as a tag rather than an <img>, e.g.
+// "[[soul.gif]]". It requires a file name, so other bracketed text is left
+// alone.
+var textIconTagRE = regexp.MustCompile(`\[\[([A-Za-z0-9_-]+)\.[A-Za-z0-9]+\]\]`)
+
+// replaceTextIconTags replaces the icon tags in rules text with text tokens.
+// An unrecognised icon becomes a [file-name] token and is reported in
+// failures.
+func replaceTextIconTags(text string) (string, []string) {
+	var failures []string
+	text = textIconTagRE.ReplaceAllStringFunc(text, func(tag string) string {
+		name := textIconTagRE.FindStringSubmatch(tag)[1]
+		if token, ok := textIconToken(name); ok {
+			return token
+		}
+		failures = append(failures, fmt.Sprintf("unknown text icon: %s", strings.Trim(tag, "[]")))
+		return fmt.Sprintf("[%s]", name)
+	})
+	return text, failures
+}
+
 // salvageMalformedIconText recovers the rules text swallowed by an <img>
 // whose src attribute the site never closed, e.g.
 //
@@ -739,7 +760,9 @@ func extractAbilities(abilityNode *goquery.Selection) (ability []string, failure
 		if line == "" {
 			continue
 		}
-		ability = append(ability, textPlaceholderReplacer.Replace(html.UnescapeString(line)))
+		line, tagFailures := replaceTextIconTags(html.UnescapeString(line))
+		failures = append(failures, tagFailures...)
+		ability = append(ability, textPlaceholderReplacer.Replace(line))
 	}
 	return ability, failures, err
 }

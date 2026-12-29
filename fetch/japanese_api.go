@@ -370,6 +370,11 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		loggerOrDefault(logger).With("cardnumber", cardNumber).Warn("Non-fatal card type parse failure", "failure", typeFailure)
 		parseFailures = []string{typeFailure}
 	}
+	ability, abilityFailures := splitJapaneseAPIText(item.Text)
+	for _, failure := range abilityFailures {
+		loggerOrDefault(logger).With("cardnumber", cardNumber).Warn("Non-fatal text parse failure", "failure", failure)
+	}
+	parseFailures = append(parseFailures, abilityFailures...)
 
 	card := Card{
 		CardNumber:        cardNumber,
@@ -390,7 +395,7 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		Color:             colorFromIconString(item.Color),
 		Power:             parseNumericStat(item.Power),
 		Rarity:            normalizeSpace(item.Rare),
-		Text:              splitJapaneseAPIText(item.Text),
+		Text:              ability,
 		Triggers:          triggersFromIconString(item.CardTrigger, cardNumber),
 		Traits:            traitsFromJapaneseAPI(item.Feature1, item.Feature2, item.Feature3),
 		// Soul comes from the soul field, not from card kind. The site sometimes
@@ -705,7 +710,9 @@ func traitsFromJapaneseAPI(features ...string) []string {
 	return traits
 }
 
-func splitJapaneseAPIText(raw string) []string {
+// splitJapaneseAPIText splits rules text into lines, replacing icon tags with
+// text tokens (see replaceTextIconTags).
+func splitJapaneseAPIText(raw string) (out []string, failures []string) {
 	raw = strings.ReplaceAll(raw, "<br />", "\n")
 	raw = strings.ReplaceAll(raw, "<br/>", "\n")
 	raw = strings.ReplaceAll(raw, "<br>", "\n")
@@ -715,14 +722,15 @@ func splitJapaneseAPIText(raw string) []string {
 		raw = doc.Text()
 	}
 
-	var out []string
+	raw, failures = replaceTextIconTags(raw)
+
 	for _, part := range strings.Split(raw, "\n") {
 		part = cleanOptionalText(part)
 		if part != "" {
 			out = append(out, part)
 		}
 	}
-	return out
+	return out, failures
 }
 
 func cleanOptionalText(raw string) string {
