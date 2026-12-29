@@ -1027,6 +1027,25 @@ func TestExtractData_en_textIconTagsBecomeTokens(t *testing.T) {
 	}
 }
 
+func TestCardFromJapaneseAPIItemReportsUnknownTriggerIcon(t *testing.T) {
+	item := japaneseCardItem{
+		CardNumber:  "TST/W01-006",
+		CardKind:    "4",
+		CardTrigger: "[[soul.gif]][[mystery.gif]]",
+	}
+
+	card := cardFromJapaneseAPIItem(siteConfigs[Japanese], item, japaneseExpansion{}, nil)
+
+	expectedTriggers := []Trigger{TriggerSoul}
+	if !equalSlice(card.Triggers, expectedTriggers) {
+		t.Errorf("got %v: expected %v", card.Triggers, expectedTriggers)
+	}
+	expectedFailures := []string{"unknown trigger icon: mystery"}
+	if !equalSlice(card.ParseFailures, expectedFailures) {
+		t.Errorf("got %q: expected %q", card.ParseFailures, expectedFailures)
+	}
+}
+
 func TestExtractData_en_comebackTrigger(t *testing.T) {
 	html := `
 <div class="p-cards__detail-wrapper">

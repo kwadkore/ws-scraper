@@ -375,6 +375,11 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		loggerOrDefault(logger).With("cardnumber", cardNumber).Warn("Non-fatal text parse failure", "failure", failure)
 	}
 	parseFailures = append(parseFailures, abilityFailures...)
+	triggers, triggerFailures := triggersFromIconString(item.CardTrigger)
+	for _, failure := range triggerFailures {
+		loggerOrDefault(logger).With("cardnumber", cardNumber).Warn("Non-fatal trigger parse failure", "failure", failure)
+	}
+	parseFailures = append(parseFailures, triggerFailures...)
 
 	card := Card{
 		CardNumber:        cardNumber,
@@ -396,7 +401,7 @@ func cardFromJapaneseAPIItem(config siteConfig, item japaneseCardItem, expansion
 		Power:             parseNumericStat(item.Power),
 		Rarity:            normalizeSpace(item.Rare),
 		Text:              ability,
-		Triggers:          triggersFromIconString(item.CardTrigger, cardNumber),
+		Triggers:          triggers,
 		Traits:            traitsFromJapaneseAPI(item.Feature1, item.Feature2, item.Feature3),
 		// Soul comes from the soul field, not from card kind. The site sometimes
 		// reports cards under an unknown card_kind (NIK/S135-P02S is "1",
@@ -664,16 +669,16 @@ func soulFromIconString(raw string) *int {
 	return &count
 }
 
-func triggersFromIconString(raw string, cardNumber string) []Trigger {
-	var triggers []Trigger
+func triggersFromIconString(raw string) (triggers []Trigger, failures []string) {
 	for _, name := range iconNames(raw) {
 		trigger, ok := triggersMap[name]
 		if !ok {
+			failures = append(failures, fmt.Sprintf("unknown trigger icon: %s", name))
 			continue
 		}
 		triggers = append(triggers, trigger)
 	}
-	return triggers
+	return triggers, failures
 }
 
 func iconNames(raw string) []string {
